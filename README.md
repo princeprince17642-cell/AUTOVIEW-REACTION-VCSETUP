@@ -9,7 +9,7 @@ Telegram multi-account controller (aiogram 3 + Telethon + PostgreSQL). Auto view
 | `DATABASE_URL` | **yes (for persistence)** | `${{Postgres.DATABASE_URL}}` (reference to the Railway PostgreSQL service) |
 | `SESSION_ENCRYPTION_KEY` | recommended | Fernet key that encrypts Telegram sessions in the DB. Generate once, never change: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `WEBAPP_URL` | optional | else `RAILWAY_PUBLIC_DOMAIN` is used |
-| `VC_POLL_SECONDS` | optional | default 20 (min 10) |
+| `VC_POLL_SECONDS` | optional | default 4 (min 3) |
 | `ACCOUNT_CHECK_MINUTES` | optional | default 30 (min 5) |
 | `DB_PATH` | optional | only used when `DATABASE_URL` is empty (local SQLite fallback) |
 

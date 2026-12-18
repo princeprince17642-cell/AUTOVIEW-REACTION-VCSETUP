@@ -32,7 +32,7 @@ from automation import AutomationService, is_auth_error
 
 log = logging.getLogger(__name__)
 
-JOIN_CONCURRENCY = 2      # accounts joining at the same moment
+JOIN_CONCURRENCY = 3      # accounts joining at the same moment
 JOIN_TIMEOUT = 60         # seconds for one join attempt
 MAX_FAILS = 5             # failed attempts per account per VC before it is skipped for that VC
 MAX_LOSSES = 4            # times a connected account may drop per VC before we stop re-adding it
@@ -275,7 +275,7 @@ class VCManager:
         """Watcher saw 'voice chat started'."""
         log.info("watcher event: voice chat started in %s", chat_id)
         async def run() -> None:
-            await asyncio.sleep(random.uniform(2, 5))   # let Telegram settle
+            await asyncio.sleep(random.uniform(0.3, 1.0))   # let Telegram settle
             await self._handle_active(chat_id, call_id)
         self._spawn(run())
 
@@ -285,7 +285,7 @@ class VCManager:
             self._spawn(self._verify_end(chat_id))
 
     async def _poll_loop(self) -> None:
-        await asyncio.sleep(random.uniform(3, 6))       # let the watcher finish connecting
+        await asyncio.sleep(random.uniform(1, 2))       # let the watcher finish connecting
         log.info("VC detection loop running (every %ss)", self.poll_seconds)
         while True:
             try:
@@ -294,7 +294,7 @@ class VCManager:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("VC poll cycle failed")
-            await asyncio.sleep(self.poll_seconds + random.uniform(0, 3))
+            await asyncio.sleep(self.poll_seconds + random.uniform(0, 1))
 
     async def _poll_once(self) -> None:
         rules = {c: n for c, n in await self.db.list_vc_rules()}
@@ -318,7 +318,7 @@ class VCManager:
                     if st.miss >= END_CONFIRM_POLLS:
                         async with self._lock(chat_id):
                             await self._end_locked(chat_id, "voice chat ended")
-            await asyncio.sleep(random.uniform(1.0, 2.5))   # spread requests out
+            await asyncio.sleep(random.uniform(0.3, 0.8))   # spread requests out
 
     # ------------------------------------------------------------ core logic
     async def _handle_active(self, chat_id: str, call_id: int | None) -> dict | None:
@@ -412,7 +412,7 @@ class VCManager:
         async def one(row: tuple[int, str, str]) -> None:
             _, phone, session = row
             async with sem:
-                await asyncio.sleep(random.uniform(0.8, 3.0))
+                await asyncio.sleep(random.uniform(0.2, 0.8))
                 if st.ended or self.states.get(st.chat_id) is not st or session in st.members:
                     return
                 self.emit("joining", f"Account Joining: {mask(phone)}", chat_id=st.chat_id)
