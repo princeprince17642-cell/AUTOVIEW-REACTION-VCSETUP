@@ -106,6 +106,7 @@ class VCManager:
         self._silence: str | None = None
         self._pause_probe_until = 0.0
         self._last_probe_err: dict[str, float] = {}
+        self.checks: dict[str, tuple[float, str]] = {}   # chat_id -> (when, what the last check saw)
         self._mods, self.engine_error = load_engine()
 
     # ---------------------------------------------------------------- basics
@@ -272,6 +273,7 @@ class VCManager:
     # ----------------------------------------------------- detection entry points
     async def on_vc_event_start(self, chat_id: str, call_id: int | None) -> None:
         """Watcher saw 'voice chat started'."""
+        log.info("watcher event: voice chat started in %s", chat_id)
         async def run() -> None:
             await asyncio.sleep(random.uniform(2, 5))   # let Telegram settle
             await self._handle_active(chat_id, call_id)
@@ -283,7 +285,8 @@ class VCManager:
             self._spawn(self._verify_end(chat_id))
 
     async def _poll_loop(self) -> None:
-        await asyncio.sleep(random.uniform(8, 15))      # let the watcher finish connecting
+        await asyncio.sleep(random.uniform(3, 6))       # let the watcher finish connecting
+        log.info("VC detection loop running (every %ss)", self.poll_seconds)
         while True:
             try:
                 await self._poll_once()
@@ -291,7 +294,7 @@ class VCManager:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("VC poll cycle failed")
-            await asyncio.sleep(self.poll_seconds + random.uniform(0, 8))
+            await asyncio.sleep(self.poll_seconds + random.uniform(0, 3))
 
     async def _poll_once(self) -> None:
         rules = {c: n for c, n in await self.db.list_vc_rules()}
@@ -302,8 +305,10 @@ class VCManager:
         for chat_id in rules:
             res = await self._probe(chat_id)
             if res is None:
+                self.checks[chat_id] = (time.time(), "unreadable")
                 continue
             active, call_id = res
+            self.checks[chat_id] = (time.time(), "live" if active else "none")
             if active:
                 await self._handle_active(chat_id, call_id)
             else:
@@ -329,6 +334,7 @@ class VCManager:
                 await self._end_locked(chat_id, "a new voice chat replaced the old one")
                 st = None
             if st is None:
+                log.info("VC detected in %s (call %s), target %s", chat_id, call_id, rule[2])
                 st = ChatVC(chat_id, call_id)
                 self.states[chat_id] = st
                 self.emit("vc_detected", f"Voice Chat Detected in {title}", chat_id=chat_id)
@@ -547,6 +553,10 @@ class VCManager:
                 "since": st.detected_at, "paused": st.suppressed}
             for c, st in self.states.items()
         }
+
+    def check_info(self, chat_id: str) -> dict | None:
+        c = self.checks.get(chat_id)
+        return {"ts": c[0], "result": c[1]} if c else None
 
     def in_vc(self, chat_id: str) -> int:
         st = self.states.get(chat_id)

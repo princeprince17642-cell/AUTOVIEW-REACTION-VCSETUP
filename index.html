@@ -129,9 +129,10 @@ function home(){
 }
 
 function vcBadge(c){
-  if(!c.vc_live) return 'No voice chat running. Numbers join automatically when one starts.';
+  const k=c.vc_check, chk = k ? ` <small>(checked ${ago(k.ts)}: ${k.result==='unreadable'?'cannot read channel':k.result==='live'?'live':'no voice chat'})</small>` : ' <small>(waiting for first check)</small>';
+  if(!c.vc_live) return 'No voice chat running. Numbers join automatically when one starts.'+chk;
   if(c.vc_paused) return '🔴 Voice chat LIVE - auto-join paused (you pressed Leave). Resumes on the next voice chat.';
-  return `🔴 Voice chat LIVE - <b>${c.vc_in||0}</b> / ${c.vc} numbers connected`;
+  return `🔴 Voice chat LIVE - <b>${c.vc_in||0}</b> / ${c.vc} numbers connected`+chk;
 }
 function chCard(c){
   const max = S.accounts.length, id = esc(c.chat_id);

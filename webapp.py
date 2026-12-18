@@ -87,6 +87,7 @@ def create_app(
             c["vc_in"] = info["in_vc"] if info else 0
             c["vc_live"] = bool(info)
             c["vc_paused"] = bool(info and info["paused"])
+            c["vc_check"] = vc.check_info(c["chat_id"])
         active = [a for a in all_accounts if a["status"] == "active"]
         offline = [a for a in all_accounts if a["status"] != "active"]
         return ok(
