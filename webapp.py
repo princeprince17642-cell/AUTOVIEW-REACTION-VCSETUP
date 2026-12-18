@@ -17,7 +17,27 @@ log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent
 
 
-def create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity: deque) -> web.Application:
+def fmt_stats(res: dict | None) -> str:
+    if not res:
+        return "no active rule"
+    s = f"views {res.get('viewed', 0)}, reactions {res.get('reacted', 0)}, failed {res.get('failed', 0)}"
+    if res.get("errors"):
+        s += " | " + "; ".join(res["errors"])
+    return s
+
+
+def fmt_vc(res: dict) -> str:
+    if not res.get("implemented", True):
+        return "VC engine not installed"
+    s = f"joined {res.get('joined', 0)}, failed {res.get('failed', 0)}, now in VC {res.get('in_vc', 0)}"
+    if res.get("errors"):
+        s += " | " + "; ".join(res["errors"])
+    return s
+
+
+def create_app(
+    cfg, db, accounts_mgr, automation, ensure_watcher, activity: deque, execute_rule
+) -> web.Application:
     jobs: dict[str, dict] = {}
     tasks: set[asyncio.Task] = set()
 
@@ -56,10 +76,14 @@ def create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity: dequ
 
     async def state(_: web.Request) -> web.Response:
         accounts = await db.get_active_accounts()
+        channels = await db.list_channels()
+        for c in channels:
+            c["vc_in"] = automation.vc_status(c["chat_id"])
         return ok(
             accounts=[{"phone": r[1]} for r in accounts],
-            channels=await db.list_channels(),
+            channels=channels,
             activity=list(activity)[::-1],
+            watcher={"running": automation.watcher_running, "label": automation.watcher_label},
         )
 
     async def activity_feed(_: web.Request) -> web.Response:
@@ -143,6 +167,39 @@ def create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity: dequ
         await db.set_rule(chat_id, v, r, c, 1 if d.get("enabled", True) else 0)
         return ok()
 
+    async def ch_test(request: web.Request) -> web.Response:
+        """Run the saved rule on the channel's latest post right now (for testing)."""
+        chat_id = str((await body(request)).get("chat_id", ""))
+        rows = await db.get_active_accounts()
+        if not rows:
+            return err("No numbers added")
+        rule = await db.get_rule(chat_id)
+        if not rule or not rule[3]:
+            return err("Save the rule with Auto ON first")
+        try:
+            msg_id = await automation.latest_post_id(rows[0][2], chat_id)
+        except Exception as exc:  # noqa: BLE001
+            return err(f"Cannot read channel: {type(exc).__name__}. Are the numbers joined?")
+        if not msg_id:
+            return err("No posts found in this channel")
+        res = await execute_rule(chat_id, None, msg_id)
+        activity.append({"ts": time.time(), "text": f"Test on post {msg_id} in {chat_id}: {fmt_stats(res)}"})
+        return ok(message=f"Post {msg_id}: {fmt_stats(res)}")
+
+    async def ch_vc(request: web.Request) -> web.Response:
+        d = await body(request)
+        chat_id, action = str(d.get("chat_id", "")), d.get("action")
+        if action == "leave":
+            res = await automation.vc_leave(chat_id)
+            return ok(message=f"{res['left']} number(s) left the VC")
+        rule = await db.get_rule(chat_id)
+        if not rule or not rule[2]:
+            return err("Set VC members above 0 and Save first")
+        rows = await db.get_active_accounts()
+        res = await automation.vc_join(rows, chat_id, rule[2])
+        activity.append({"ts": time.time(), "text": f"VC join {chat_id}: {fmt_vc(res)}"})
+        return ok(message=fmt_vc(res))
+
     async def ch_delete(request: web.Request) -> web.Response:
         chat_id = str((await body(request)).get("chat_id", ""))
         await db.delete_channel(chat_id)
@@ -161,6 +218,8 @@ def create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity: dequ
             web.post("/api/account/remove", acc_remove),
             web.post("/api/channel/join", ch_join),
             web.post("/api/channel/delete", ch_delete),
+            web.post("/api/channel/test", ch_test),
+            web.post("/api/channel/vc", ch_vc),
             web.get("/api/job/{job_id}", job_status),
             web.post("/api/rule", rule_save),
         ]

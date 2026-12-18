@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import random
 import time
 from collections import deque
 
@@ -18,7 +19,7 @@ from config import load_config
 from database import Database
 from account_manager import AccountManager
 from automation import AutomationService
-from webapp import create_app
+from webapp import create_app, fmt_stats, fmt_vc
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -53,35 +54,32 @@ async def main() -> None:
         parts = (message.text or "").split(maxsplit=1)
         return parts[1].strip() if len(parts) > 1 else None
 
-    # ---------- shared rule executor (forwarded post OR watcher) ----------
-    async def execute_rule(chat_id: str, username: str | None, msg_id: int) -> str | None:
+    # ---------- shared rule executor (forwarded post, watcher, dashboard test) ----------
+    async def execute_rule(chat_id: str, username: str | None, msg_id: int) -> dict | None:
         rule = await db.get_rule(chat_id)
         if not rule or rule[3] == 0:
             return None
-        views_count, reactions_count, vc_count, _ = rule
+        views_count, reactions_count, _vc, _ = rule
         rows = await db.get_active_accounts()
         if not rows:
-            return "No active accounts."
-        res = await automation.react_and_view_post(
+            return {"viewed": 0, "reacted": 0, "failed": 0, "errors": ["No active accounts"]}
+        return await automation.react_and_view_post(
             rows, chat_id, username, msg_id, views_count, reactions_count
         )
-        vc = ""
-        if vc_count > 0:
-            vc = f" | vc={await automation.vc_join(rows, chat_id, vc_count)}"
-        return f"{res}{vc}"
 
     async def on_channel_post(chat_id: str, username: str | None, msg_id: int) -> None:
         async def run() -> None:
-            out = await execute_rule(chat_id, username, msg_id)
-            if out:
-                log.info("auto-rule %s msg %s -> %s", chat_id, msg_id, out)
-                log_act(f"Post {msg_id} in {chat_id}: {out}")
-                try:
-                    await bot.send_message(
-                        cfg.admin_id, f"Auto: {chat_id} post {msg_id}\n{out}"
-                    )
-                except Exception:  # noqa: BLE001
-                    pass
+            res = await execute_rule(chat_id, username, msg_id)
+            if res is None:
+                log_act(f"Post {msg_id} seen in {chat_id} (no active rule, skipped)")
+                return
+            out = fmt_stats(res)
+            log.info("auto-rule %s msg %s -> %s", chat_id, msg_id, out)
+            log_act(f"Post {msg_id} in {chat_id}: {out}")
+            try:
+                await bot.send_message(cfg.admin_id, f"Auto: {chat_id} post {msg_id}\n{out}")
+            except Exception:  # noqa: BLE001
+                pass
 
         task = asyncio.create_task(run())  # don't block Telethon's update loop
         background.add(task)
@@ -90,19 +88,29 @@ async def main() -> None:
     async def on_vc_started(chat_id: str) -> None:
         rule = await db.get_rule(chat_id)
         if not rule or rule[3] == 0 or rule[2] == 0:
+            log_act(f"VC started in {chat_id} (no active VC rule, skipped)")
             return
+        log_act(f"VC started in {chat_id}, joining {rule[2]} number(s)...")
+        await asyncio.sleep(random.uniform(3, 8))
         rows = await db.get_active_accounts()
         res = await automation.vc_join(rows, chat_id, rule[2])
-        log_act(f"VC started in {chat_id}: {res}")
+        log_act(f"VC {chat_id}: {fmt_vc(res)}")
+
+    async def on_vc_ended(chat_id: str) -> None:
+        if automation.vc_status(chat_id):
+            res = await automation.vc_leave(chat_id)
+            log_act(f"VC ended in {chat_id}: {res['left']} number(s) left")
 
     async def ensure_watcher() -> None:
         rows = await db.get_active_accounts()
         if rows:
             ok = await automation.start_watcher(
-                rows[0][2], on_channel_post, on_vc_started
+                rows[0][2], on_channel_post, on_vc_started, on_vc_ended, label=rows[0][1]
             )
             if not ok:
                 log.warning("Watcher account %s is not authorized", rows[0][1])
+        else:
+            await automation.stop_watcher()
 
     def dash_markup() -> InlineKeyboardMarkup | None:
         if not cfg.webapp_url:
@@ -288,7 +296,8 @@ async def main() -> None:
             return
         await message.answer(
             f"VC target for {chat_id}: {rule[2]} account(s).\n"
-            "VC join/leave engine: hook only (needs py-tgcalls) - not active yet."
+            f"Currently in VC: {automation.vc_status(chat_id)}. "
+            "Accounts join automatically when a voice chat starts (use the dashboard to join now)."
         )
 
     @dp.message(F.forward_from_chat)
@@ -300,15 +309,17 @@ async def main() -> None:
         if not msg_id:
             await message.answer("Missing forwarded message ID.")
             return
-        out = await execute_rule(str(chat.id), chat.username, msg_id)
+        res = await execute_rule(str(chat.id), chat.username, msg_id)
         await message.answer(
-            f"Rule executed: {out}" if out else f"No active rule for {chat.id}"
+            f"Rule executed: {fmt_stats(res)}" if res else f"No active rule for {chat.id}"
         )
 
     await bot.delete_webhook(drop_pending_updates=True)
 
     # Mini App web server (Railway injects PORT)
-    app = create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity)
+    app = create_app(
+        cfg, db, accounts_mgr, automation, ensure_watcher, activity, execute_rule
+    )
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", cfg.port).start()
@@ -323,6 +334,7 @@ async def main() -> None:
             log.warning("Could not set menu button (send /start to the bot once)")
 
     await ensure_watcher()
+    background.add(asyncio.create_task(automation.prepare_vc()))
     try:
         await dp.start_polling(bot)
     finally:

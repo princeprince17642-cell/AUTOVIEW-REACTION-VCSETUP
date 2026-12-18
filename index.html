@@ -80,7 +80,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 let S = {accounts: [], channels: [], activity: []};
 let tab = 'home', step = 'phone', busy = false, actTimer = null;
 
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),3200)}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),6500)}
 
 async function api(path, body){
   const r = await fetch(path, {method: body===undefined?'GET':'POST',
@@ -124,8 +124,10 @@ function chCard(c){
     <div class="row"><div><div class="ch-title">${esc(c.title||'Channel')}</div><div class="ch-id">${id}</div></div>
       <label class="sw"><input type="checkbox" id="en-${id}" ${c.enabled?'checked':''}><i></i></label></div>
     ${sl('v','👁 Views',c.views)}${sl('r','❤️ Reactions',c.reactions)}${sl('c','🎙 Voice chat members',c.vc)}
-    <div class="note">VC joining: the setting is saved, but the join engine is not enabled yet.</div>
+    <div class="note">VC: numbers join automatically when a voice chat starts (needs an active VC). Now in VC: <b>${c.vc_in||0}</b></div>
     <div class="row" style="margin-top:12px;gap:8px"><button class="full" onclick="saveRule('${id}')">Save</button><button class="danger" onclick="delCh('${id}')">Delete</button></div>
+    <div class="row" style="margin-top:8px;gap:8px"><button class="ghost full" onclick="testCh('${id}')">▶ Test on latest post</button></div>
+    <div class="row" style="margin-top:8px;gap:8px"><button class="ghost full" onclick="vcAct('${id}','join')">🎙 Join VC now</button><button class="ghost full" onclick="vcAct('${id}','leave')">Leave VC</button></div>
   </div>`;
 }
 
@@ -140,7 +142,7 @@ function channels(){
 function render(){
   $('#nav').style.display='flex';
   $('#t-home').classList.toggle('on',tab==='home'); $('#t-ch').classList.toggle('on',tab==='channels');
-  $('#app').innerHTML = `<header><div><h1>Auto<span>View</span> Controller</h1><div class="sub">Multi-account dashboard</div></div><div class="pill">● live</div></header>` + (tab==='home'?home():channels());
+  $('#app').innerHTML = `<header><div><h1>Auto<span>View</span> Controller</h1><div class="sub">Multi-account dashboard</div></div><div class="pill" style="${S.watcher&&S.watcher.running?'':'color:#f87171;background:rgba(248,113,113,.12);border-color:rgba(248,113,113,.3)'}">${S.watcher&&S.watcher.running?'● watching':'● watcher off'}</div></header>` + (tab==='home'?home():channels());
 }
 async function go(t){ tab=t; try{await load();}catch(e){} render(); }
 
@@ -166,6 +168,8 @@ function joinCh(){ guard(async()=>{ const l=$('#link').value.trim(); if(!l) retu
 function saveRule(id){ guard(async()=>{ const g=k=>parseInt(document.getElementById(k+'-'+id).value||0);
   const d=await api('/api/rule',{chat_id:id,views:g('v'),reactions:g('r'),vc:g('c'),enabled:document.getElementById('en-'+id).checked});
   toast(d.ok?'Saved ✓':d.error); await load(); }); }
+function testCh(id){ guard(async()=>{ toast('Running on latest post...'); const d=await api('/api/channel/test',{chat_id:id}); toast(d.ok?d.message:d.error); refreshAct(); }); }
+function vcAct(id,a){ guard(async()=>{ toast(a==='join'?'Joining VC...':'Leaving VC...'); const d=await api('/api/channel/vc',{chat_id:id,action:a}); toast(d.ok?d.message:d.error); await load(); render(); }); }
 function delCh(id){ if(!confirm('Delete this channel and its rule?')) return; guard(async()=>{ await api('/api/channel/delete',{chat_id:id}); await load(); render(); }); }
 
 async function refreshAct(){ try{ const d=await api('/api/activity'); S.activity=d.activity; const el=$('#activity'); if(el) el.innerHTML=actHtml(); }catch(e){} }

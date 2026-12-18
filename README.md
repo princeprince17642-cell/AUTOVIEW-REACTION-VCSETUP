@@ -27,3 +27,6 @@ Account sessions live in SQLite. Mount a Railway **Volume at `/app/data`**, othe
 2. Redeploy, then send `/start` or `/dashboard` to the bot -> **Open Dashboard** (a "Dashboard" menu button also appears next to the message box).
 3. Home tab: add numbers (OTP/2FA), remove numbers, live activity. Your Channels tab: join all numbers via invite link, set views / reactions / VC counts (out of N numbers) and an Auto ON/OFF switch per channel.
 Access is restricted to ADMIN_ID via Telegram-signed initData.
+
+## Voice chats
+Accounts join a channel's voice chat silently (py-tgcalls + ffmpeg) when a VC starts and leave when it ends. A VC must already be active; the bot never starts one. Use "Join VC now" in the dashboard for a VC that is already running. Each account in a VC uses RAM/CPU, so keep the VC count modest on small Railway plans.
