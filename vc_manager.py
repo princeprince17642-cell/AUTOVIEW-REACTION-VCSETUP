@@ -66,6 +66,7 @@ class Engine:
     client: Any
     call: Any
     owned: bool
+    warm: set = field(default_factory=set)   # chat_ids already resolved on this client
 
 
 @dataclass
@@ -145,10 +146,43 @@ class VCManager:
             except Exception as exc:  # noqa: BLE001
                 self.emit("connection_error", f"VC audio could not be prepared: {exc}", level="error")
         self._poll_task = asyncio.create_task(self._poll_loop())
+        self._warm_task = asyncio.create_task(self._warm_loop())
+
+    async def _warm_loop(self) -> None:
+        """Pre-connect the accounts that will be used, BEFORE any voice chat starts, so joining later
+        is only the final 'play' step (no client start-up, no dialog loading)."""
+        await asyncio.sleep(2)
+        while True:
+            try:
+                await self._prewarm()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("VC pre-warm failed")
+            await asyncio.sleep(30)
+
+    async def _prewarm(self) -> None:
+        if not self.available:
+            return
+        rules = await self.db.list_vc_rules()
+        if not rules:
+            return
+        n = max(c for _, c in rules)
+        for _, phone, session in (await self.db.get_active_accounts())[:n]:
+            try:
+                eng = await self._engine(session)
+                for chat_id, _c in rules:
+                    if chat_id not in eng.warm:
+                        await AutomationService._resolve(eng.client, chat_id, None)
+                        eng.warm.add(chat_id)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("pre-warm failed for %s: %s", mask(phone), type(exc).__name__)
+                await self.automation.report_invalid(session, exc)
 
     async def stop(self) -> None:
-        if self._poll_task:
-            self._poll_task.cancel()
+        for t in (self._poll_task, getattr(self, "_warm_task", None)):
+            if t:
+                t.cancel()
         for chat_id in list(self.states):
             try:
                 await self._end_locked(chat_id, None, announce=False)
@@ -397,6 +431,7 @@ class VCManager:
         cands = [r for r in rows
                  if r[2] not in st.members and r[2] not in st.gave_up and st.retry_at.get(r[2], 0) <= now]
         random.shuffle(cands)
+        cands.sort(key=lambda r: 0 if r[2] in self._engines else 1)   # already-connected accounts first
         pool = cands[:need]
         if not pool:
             return res
@@ -416,6 +451,7 @@ class VCManager:
                 if st.ended or self.states.get(st.chat_id) is not st or session in st.members:
                     return
                 self.emit("joining", f"Account Joining: {mask(phone)}", chat_id=st.chat_id)
+                t0 = time.monotonic()
                 try:
                     eng = await self._engine(session)
                     await AutomationService._resolve(eng.client, st.chat_id, None)
@@ -427,7 +463,10 @@ class VCManager:
                     st.members[session] = Member(session, phone, time.time())
                     st.fails.pop(session, None)
                     res["joined"] += 1
-                    self.emit("joined", f"Account Joined: {mask(phone)}", chat_id=st.chat_id, level="ok")
+                    took = time.monotonic() - t0
+                    self.emit("joined", f"Account Joined: {mask(phone)} ({took:.1f}s)",
+                              chat_id=st.chat_id, level="ok")
+                    log.info("VC join %s took %.1fs", mask(phone), took)
                 except Exception as exc:  # noqa: BLE001
                     res["failed"] += 1
                     label = await self._on_join_error(st, session, phone, exc)
