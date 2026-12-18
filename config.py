@@ -1,0 +1,32 @@
+import os
+from dataclasses import dataclass
+
+
+@dataclass
+class Config:
+    bot_token: str
+    api_id: int
+    api_hash: str
+    admin_id: int
+    db_path: str = "data/bot.db"
+
+
+def load_config() -> Config:
+    bot_token = os.getenv("BOT_TOKEN", "").strip()
+    api_id_raw = os.getenv("API_ID", "").strip()
+    api_hash = os.getenv("API_HASH", "").strip()
+    admin_id_raw = os.getenv("ADMIN_ID", "").strip()
+    db_path = os.getenv("DB_PATH", "data/bot.db").strip()
+
+    if not bot_token or not api_id_raw or not api_hash or not admin_id_raw:
+        raise RuntimeError(
+            "Missing required env vars: BOT_TOKEN, API_ID, API_HASH, ADMIN_ID"
+        )
+
+    return Config(
+        bot_token=bot_token,
+        api_id=int(api_id_raw),
+        api_hash=api_hash,
+        admin_id=int(admin_id_raw),
+        db_path=db_path,
+    )
