@@ -18,6 +18,10 @@ class Config:
     db_path: str = "data/bot.db"
     webapp_url: str = ""
     port: int = 8080
+    database_url: str = ""          # PostgreSQL (Railway). Empty -> local SQLite fallback.
+    session_key: str = ""           # Fernet key for encrypting sessions at rest
+    vc_poll_seconds: int = 45       # how often active VCs are checked for start/end
+    account_check_minutes: int = 30  # how often sessions are verified
 
 
 def load_config() -> Config:
@@ -42,6 +46,12 @@ def load_config() -> Config:
         webapp_url = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip()
     port = int(os.getenv("PORT", "8080"))
 
+    def _int(name: str, default: int, lo: int) -> int:
+        try:
+            return max(lo, int(os.getenv(name, str(default))))
+        except ValueError:
+            return default
+
     return Config(
         bot_token=bot_token,
         api_id=api_id,
@@ -50,4 +60,8 @@ def load_config() -> Config:
         db_path=db_path,
         webapp_url=webapp_url,
         port=port,
+        database_url=os.getenv("DATABASE_URL", "").strip(),
+        session_key=os.getenv("SESSION_ENCRYPTION_KEY", "").strip(),
+        vc_poll_seconds=_int("VC_POLL_SECONDS", 45, 20),
+        account_check_minutes=_int("ACCOUNT_CHECK_MINUTES", 30, 5),
     )

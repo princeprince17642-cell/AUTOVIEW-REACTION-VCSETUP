@@ -16,9 +16,11 @@ from aiogram.types import (
 from aiohttp import web
 
 from config import load_config
-from database import Database
+from database import Database, DatabaseUnavailable
+from secure import SessionCipher
 from account_manager import AccountManager
 from automation import AutomationService
+from vc_manager import VCManager
 from webapp import create_app, fmt_stats, fmt_vc
 
 logging.basicConfig(
@@ -33,8 +35,20 @@ def mask(phone: str) -> str:
 
 async def main() -> None:
     cfg = load_config()
-    db = Database(cfg.db_path)
-    await db.init()
+    cipher = SessionCipher(cfg.session_key, cfg.bot_token + "|" + cfg.api_hash)
+    db = Database(cfg.db_path, cfg.database_url, cipher)
+    try:
+        await db.init()
+    except DatabaseUnavailable as exc:
+        log.critical("DATABASE ERROR: %s", exc)
+        raise SystemExit(1)  # Railway restarts the service; nothing is overwritten
+    log.info("Database ready (%s)", db.backend)
+    if not cfg.database_url:
+        log.warning(
+            "DATABASE_URL is not set -> using local SQLite (%s). Data is LOST on every Railway "
+            "redeploy unless a volume is mounted. Add the PostgreSQL service and set DATABASE_URL.",
+            cfg.db_path,
+        )
 
     accounts_mgr = AccountManager(cfg.api_id, cfg.api_hash)
     automation = AutomationService(cfg.api_id, cfg.api_hash)
@@ -42,10 +56,41 @@ async def main() -> None:
     bot = Bot(token=cfg.bot_token)
     dp = Dispatcher()
     background: set[asyncio.Task] = set()
-    activity: deque = deque(maxlen=60)
+    activity: deque = deque(maxlen=80)
+    for row in reversed(await db.recent_activity(80)):   # dashboard history survives redeploys
+        activity.append(row)
 
-    def log_act(text: str) -> None:
-        activity.append({"ts": time.time(), "text": text})
+    def spawn(coro) -> None:
+        t = asyncio.create_task(coro)
+        background.add(t)
+        t.add_done_callback(background.discard)
+
+    def emit(kind: str, text: str, chat_id: str | None = None, level: str = "info") -> None:
+        """Live Activity: shown in the dashboard (and stored). NEVER sends a Telegram message."""
+        item = {"ts": time.time(), "kind": kind, "level": level, "chat_id": chat_id, "text": text}
+        activity.append(item)
+
+        async def persist() -> None:
+            try:
+                await db.add_activity(item["ts"], kind, level, chat_id, text)
+            except Exception:  # noqa: BLE001
+                log.warning("could not store activity item", exc_info=True)
+
+        spawn(persist())
+
+    alerted: dict[str, float] = {}
+
+    async def admin_alert(key: str, text: str) -> None:
+        """The only Telegram messages the bot volunteers: important problems, once per 6 hours each."""
+        if time.time() - alerted.get(key, 0) < 6 * 3600:
+            return
+        alerted[key] = time.time()
+        try:
+            await bot.send_message(cfg.admin_id, text)
+        except Exception:  # noqa: BLE001
+            log.warning("could not send admin alert")
+
+    vc = VCManager(automation, db, emit, cfg.vc_poll_seconds)
 
     def is_admin(message: Message) -> bool:
         return bool(message.from_user and message.from_user.id == cfg.admin_id)
@@ -71,46 +116,73 @@ async def main() -> None:
         async def run() -> None:
             res = await execute_rule(chat_id, username, msg_id)
             if res is None:
-                log_act(f"Post {msg_id} seen in {chat_id} (no active rule, skipped)")
-                return
+                return  # channel without an active rule: nothing to report
             out = fmt_stats(res)
             log.info("auto-rule %s msg %s -> %s", chat_id, msg_id, out)
-            log_act(f"Post {msg_id} in {chat_id}: {out}")
-            try:
-                await bot.send_message(cfg.admin_id, f"Auto: {chat_id} post {msg_id}\n{out}")
-            except Exception:  # noqa: BLE001
-                pass
+            emit("post", f"Post {msg_id} in {await vc._title(chat_id)}: {out}", chat_id=chat_id,
+                 level="warn" if res.get("failed") else "info")
 
-        task = asyncio.create_task(run())  # don't block Telethon's update loop
-        background.add(task)
-        task.add_done_callback(background.discard)
+        spawn(run())  # don't block Telethon's update loop
 
-    async def on_vc_started(chat_id: str) -> None:
-        rule = await db.get_rule(chat_id)
-        if not rule or rule[3] == 0 or rule[2] == 0:
-            log_act(f"VC started in {chat_id} (no active VC rule, skipped)")
-            return
-        log_act(f"VC started in {chat_id}, joining {rule[2]} number(s)...")
-        await asyncio.sleep(random.uniform(3, 8))
-        rows = await db.get_active_accounts()
-        res = await automation.vc_join(rows, chat_id, rule[2])
-        log_act(f"VC {chat_id}: {fmt_vc(res)}")
+    async def on_vc_started(chat_id: str, call_id: int | None = None) -> None:
+        await vc.on_vc_event_start(chat_id, call_id)
 
-    async def on_vc_ended(chat_id: str) -> None:
-        if automation.vc_status(chat_id):
-            res = await automation.vc_leave(chat_id)
-            log_act(f"VC ended in {chat_id}: {res['left']} number(s) left")
+    async def on_vc_ended(chat_id: str, call_id: int | None = None) -> None:
+        await vc.on_vc_event_end(chat_id, call_id)
 
     async def ensure_watcher() -> None:
         rows = await db.get_active_accounts()
         if rows:
+            if automation.watcher_running and automation.watcher_session == rows[0][2]:
+                return  # same watcher account: don't drop its connection (VC accounts may share it)
             ok = await automation.start_watcher(
                 rows[0][2], on_channel_post, on_vc_started, on_vc_ended, label=rows[0][1]
             )
             if not ok:
                 log.warning("Watcher account %s is not authorized", rows[0][1])
+                await mark_invalid_session(rows[0][2])
         else:
             await automation.stop_watcher()
+
+    # ---------------- account session health (real Telegram check, not just UI) ----------------
+    async def apply_status(account_id: int, phone: str, status: str, detail: str | None) -> None:
+        if status == "unknown":
+            return  # could not reach Telegram: never treat as logout
+        changed = await db.set_account_status(account_id, status, detail)
+        if changed and status == "logged_out":
+            emit("account", f"Account {mask(phone)} is logged out / session invalid - shown offline",
+                 level="error")
+            await admin_alert(
+                f"logout:{phone}",
+                f"Account {mask(phone)} was logged out by Telegram. It is now offline in the dashboard; "
+                "add it again with /addaccount to bring it back.",
+            )
+            await ensure_watcher()
+
+    async def mark_invalid_session(session_str: str) -> None:
+        for aid, phone, sess in await db.get_active_accounts():
+            if sess == session_str:
+                await apply_status(aid, phone, "logged_out", "Telegram rejected the session")
+                return
+
+    automation.on_invalid = mark_invalid_session
+
+    async def check_all_accounts() -> None:
+        for aid, phone, sess in await db.get_active_accounts():
+            status, detail = await automation.check_session(sess)
+            await apply_status(aid, phone, status, detail)
+            await asyncio.sleep(random.uniform(1.5, 3.5))
+
+    async def health_loop() -> None:
+        await asyncio.sleep(10)
+        while True:
+            try:
+                await check_all_accounts()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("account health check failed")
+            await asyncio.sleep(cfg.account_check_minutes * 60)
 
     def dash_markup() -> InlineKeyboardMarkup | None:
         if not cfg.webapp_url:
@@ -202,9 +274,14 @@ async def main() -> None:
     async def cmd_accounts(message: Message) -> None:
         if not is_admin(message):
             return
-        rows = await db.get_active_accounts()
-        lines = [f"Active accounts: {len(rows)}"]
-        lines += [f"{i}. {mask(r[1])}" for i, r in enumerate(rows, 1)]
+        accts = await db.list_accounts()
+        act = [a for a in accts if a["status"] == "active"]
+        off = [a for a in accts if a["status"] != "active"]
+        lines = [f"Active accounts: {len(act)}"]
+        lines += [f"{i}. {mask(a['phone'])}" for i, a in enumerate(act, 1)]
+        if off:
+            lines.append(f"\nOffline (logged out / invalid session): {len(off)}")
+            lines += [f"- {mask(a['phone'])}" for a in off]
         await message.answer("\n".join(lines))
 
     @dp.message(Command("removeaccount"))
@@ -296,7 +373,7 @@ async def main() -> None:
             return
         await message.answer(
             f"VC target for {chat_id}: {rule[2]} account(s).\n"
-            f"Currently in VC: {automation.vc_status(chat_id)}. "
+            f"Currently in VC: {vc.in_vc(chat_id)}. "
             "Accounts join automatically when a voice chat starts (use the dashboard to join now)."
         )
 
@@ -318,7 +395,7 @@ async def main() -> None:
 
     # Mini App web server (Railway injects PORT)
     app = create_app(
-        cfg, db, accounts_mgr, automation, ensure_watcher, activity, execute_rule
+        cfg, db, accounts_mgr, automation, ensure_watcher, activity, execute_rule, vc, emit
     )
     runner = web.AppRunner(app)
     await runner.setup()
@@ -333,13 +410,25 @@ async def main() -> None:
         except Exception:  # noqa: BLE001
             log.warning("Could not set menu button (send /start to the bot once)")
 
+    # During a redeploy the old container may still be running. Two processes on the same Telegram
+    # sessions can get those sessions revoked, so wait until the old one has released the DB lock.
+    if not await db.acquire_leader(150):
+        log.warning("Previous deployment still holds the lock after 150s - continuing anyway")
     await ensure_watcher()
-    background.add(asyncio.create_task(automation.prepare_vc()))
+    await vc.start()
+    if not vc.available:
+        await admin_alert("vc-engine", f"Voice chat engine is unavailable: {vc.engine_error}")
+    if db.key_errors:
+        await admin_alert("key", "Some saved sessions cannot be decrypted. Restore the original "
+                                 "SESSION_ENCRYPTION_KEY (nothing was deleted).")
+    spawn(health_loop())
     try:
         await dp.start_polling(bot)
     finally:
+        await vc.stop()
         await automation.stop_watcher()
         await runner.cleanup()
+        await db.close()
 
 
 if __name__ == "__main__":

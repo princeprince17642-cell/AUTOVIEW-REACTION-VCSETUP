@@ -36,7 +36,7 @@ def fmt_vc(res: dict) -> str:
 
 
 def create_app(
-    cfg, db, accounts_mgr, automation, ensure_watcher, activity: deque, execute_rule
+    cfg, db, accounts_mgr, automation, ensure_watcher, activity: deque, execute_rule, vc, emit
 ) -> web.Application:
     jobs: dict[str, dict] = {}
     tasks: set[asyncio.Task] = set()
@@ -75,15 +75,29 @@ def create_app(
         return web.FileResponse(STATIC / "index.html")
 
     async def state(_: web.Request) -> web.Response:
-        accounts = await db.get_active_accounts()
-        channels = await db.list_channels()
+        try:
+            all_accounts = await db.list_accounts()
+            channels = await db.list_channels()
+        except Exception:  # noqa: BLE001
+            log.exception("state: database error")
+            return err("Database temporarily unavailable, retrying...", 503)
+        snap = vc.snapshot()
         for c in channels:
-            c["vc_in"] = automation.vc_status(c["chat_id"])
+            info = snap.get(c["chat_id"])
+            c["vc_in"] = info["in_vc"] if info else 0
+            c["vc_live"] = bool(info)
+            c["vc_paused"] = bool(info and info["paused"])
+        active = [a for a in all_accounts if a["status"] == "active"]
+        offline = [a for a in all_accounts if a["status"] != "active"]
         return ok(
-            accounts=[{"phone": r[1]} for r in accounts],
+            accounts=[{"phone": a["phone"]} for a in active],          # Active accounts only
+            offline=[{"phone": a["phone"], "status": a["status"], "error": a["error"]}
+                     for a in offline],
             channels=channels,
-            activity=list(activity)[::-1],
+            activity=list(activity)[::-1][:40],
             watcher={"running": automation.watcher_running, "label": automation.watcher_label},
+            vc_engine={"available": vc.available, "error": vc.engine_error},
+            db=db.backend,
         )
 
     async def activity_feed(_: web.Request) -> web.Response:
@@ -102,7 +116,7 @@ def create_app(
         if success and session_str and phone:
             await db.upsert_account(phone, session_str)
             await ensure_watcher()
-            activity.append({"ts": time.time(), "text": f"Account added: {phone}"})
+            emit("account", f"Account added: {phone}", level="ok")
         return ok(success=success, message=msg, needs_password="/password" in msg)
 
     async def acc_verify(request: web.Request) -> web.Response:
@@ -128,13 +142,8 @@ def create_app(
             if res.get("chat_id"):
                 await db.save_channel(res["chat_id"], res.get("title"), link)
             jobs[job_id] = {"status": "done", **res}
-            activity.append(
-                {
-                    "ts": time.time(),
-                    "text": f"Join {res.get('title') or link}: {res['joined']} joined, "
-                    f"{res['already_in']} already, {res['failed']} failed",
-                }
-            )
+            emit("channel", f"Join {res.get('title') or link}: {res['joined']} joined, "
+                 f"{res['already_in']} already, {res['failed']} failed")
         except Exception as exc:  # noqa: BLE001
             log.exception("join job failed")
             jobs[job_id] = {"status": "error", "error": str(exc)}
@@ -183,21 +192,21 @@ def create_app(
         if not msg_id:
             return err("No posts found in this channel")
         res = await execute_rule(chat_id, None, msg_id)
-        activity.append({"ts": time.time(), "text": f"Test on post {msg_id} in {chat_id}: {fmt_stats(res)}"})
+        emit("post", f"Test on post {msg_id} in {chat_id}: {fmt_stats(res)}", chat_id=chat_id)
         return ok(message=f"Post {msg_id}: {fmt_stats(res)}")
 
     async def ch_vc(request: web.Request) -> web.Response:
         d = await body(request)
         chat_id, action = str(d.get("chat_id", "")), d.get("action")
         if action == "leave":
-            res = await automation.vc_leave(chat_id)
+            res = await vc.leave_now(chat_id)
             return ok(message=f"{res['left']} number(s) left the VC")
-        rule = await db.get_rule(chat_id)
-        if not rule or not rule[2]:
-            return err("Set VC members above 0 and Save first")
-        rows = await db.get_active_accounts()
-        res = await automation.vc_join(rows, chat_id, rule[2])
-        activity.append({"ts": time.time(), "text": f"VC join {chat_id}: {fmt_vc(res)}"})
+        # Same code path as the automatic join (so the button and auto-join can never disagree).
+        res = await vc.join_now(chat_id)
+        if not res.get("ok"):
+            return err(res.get("error", "Join failed"))
+        if res.get("failed") and not res.get("joined") and not res.get("in_vc"):
+            return err(fmt_vc(res))   # nobody got in: show it as an error, with the real reason
         return ok(message=fmt_vc(res))
 
     async def ch_delete(request: web.Request) -> web.Response:

@@ -1,12 +1,11 @@
 import asyncio
 import logging
-import os
 import random
-import tempfile
 from typing import Awaitable, Callable
 
 from telethon import TelegramClient, events, utils
 from telethon.errors import FloodWaitError, UserAlreadyParticipantError
+from telethon import errors as tl_errors
 from telethon.sessions import StringSession
 from telethon.tl import types as tl_types
 from telethon.tl.functions.channels import JoinChannelRequest
@@ -18,16 +17,6 @@ from telethon.tl.functions.messages import (
 )
 from telethon.tl.types import ReactionEmoji
 
-try:  # voice-chat engine (optional: bot still works for views/reactions without it)
-    from pytgcalls import PyTgCalls
-    from pytgcalls.types import GroupCallConfig
-
-    VC_AVAILABLE = True
-except Exception:  # noqa: BLE001
-    PyTgCalls = None  # type: ignore[assignment]
-    GroupCallConfig = None  # type: ignore[assignment]
-    VC_AVAILABLE = False
-
 log = logging.getLogger(__name__)
 
 POSITIVE_EMOJIS = [
@@ -35,10 +24,24 @@ POSITIVE_EMOJIS = [
 ]
 
 CONCURRENCY = 5      # accounts talking to Telegram at once (views/reactions)
-VC_CONCURRENCY = 2   # accounts joining a voice chat at once (heavy)
+
+# Errors that mean "this Telegram session is dead" (logged out / revoked / banned) - NOT network errors.
+_AUTH_ERROR_NAMES = (
+    "AuthKeyUnregisteredError", "AuthKeyInvalidError", "AuthKeyPermEmptyError",
+    "AuthKeyDuplicatedError", "SessionRevokedError", "SessionExpiredError",
+    "UserDeactivatedError", "UserDeactivatedBanError",
+)
+AUTH_ERRORS = tuple(
+    getattr(tl_errors, n) for n in _AUTH_ERROR_NAMES if hasattr(tl_errors, n)
+)
+
+
+def is_auth_error(exc: BaseException) -> bool:
+    return isinstance(exc, AUTH_ERRORS)
 
 PostCallback = Callable[[str, str | None, int], Awaitable[None]]
-VcCallback = Callable[[str], Awaitable[None]]
+VcCallback = Callable[[str, int | None], Awaitable[None]]
+InvalidCallback = Callable[[str], Awaitable[None]]
 
 
 def _short(exc: Exception) -> str:
@@ -52,10 +55,8 @@ class AutomationService:
         self._watcher: TelegramClient | None = None
         self._watcher_session: str | None = None
         self.watcher_label: str | None = None
-        # VC engine state
-        self._calls: dict[str, tuple[TelegramClient, "PyTgCalls", bool]] = {}
-        self._vc_members: dict[str, set[str]] = {}
-        self._silence_path: str | None = None
+        # Called with the session string when Telegram says that session is dead.
+        self.on_invalid: InvalidCallback | None = None
 
     def _client(self, session_str: str) -> TelegramClient:
         return TelegramClient(StringSession(session_str), self.api_id, self.api_hash)
@@ -111,6 +112,7 @@ class AutomationService:
                 log.exception("join failed")
                 failed += 1
                 errors.append(_short(exc))
+                await self.report_invalid(session_str, exc)
             finally:
                 if owned:
                     await client.disconnect()
@@ -200,6 +202,7 @@ class AutomationService:
                 except Exception as exc:  # noqa: BLE001
                     log.exception("view/react failed (idx=%s)", idx)
                     fail(exc)
+                    await self.report_invalid(session_str, exc)
                 finally:
                     if client and owned:
                         await client.disconnect()
@@ -253,9 +256,10 @@ class AutomationService:
                     else:
                         return
                     started = type(update.call).__name__ == "GroupCall"
+                    call_id = getattr(update.call, "id", None)
                     cb = on_vc if started else on_vc_end
                     if cb:
-                        await cb(chat_id)
+                        await cb(chat_id, call_id)
                 except Exception:  # noqa: BLE001
                     log.exception("vc watcher failed")
 
@@ -276,110 +280,49 @@ class AutomationService:
         self.watcher_label = None
 
     @property
+    def watcher_session(self) -> str | None:
+        return self._watcher_session
+
+    @property
     def watcher_running(self) -> bool:
         return bool(self._watcher and self._watcher.is_connected())
 
-    # ------------------------------------------------- voice chat engine
-    async def _ensure_silence(self) -> str:
-        """2 hours of silent audio: accounts sit in the VC as quiet listeners."""
-        if self._silence_path and os.path.exists(self._silence_path):
-            return self._silence_path
-        path = os.path.join(tempfile.gettempdir(), "silence.ogg")
-        proc = await asyncio.create_subprocess_exec(
-            "ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono",
-            "-t", "7200", "-c:a", "libopus", "-b:a", "8k", "-compression_level", "0", path,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
-        )
-        if await proc.wait() != 0:
-            raise RuntimeError("ffmpeg failed to create the silent audio file")
-        self._silence_path = path
-        return path
+    @property
+    def watcher_client(self) -> TelegramClient | None:
+        return self._watcher if self.watcher_running else None
 
-    async def prepare_vc(self) -> None:
-        """Build the silent audio at boot so the first VC join is not slow."""
-        if VC_AVAILABLE:
+    # ------------------------------------------------------ session health
+    async def report_invalid(self, session_str: str, exc: BaseException) -> None:
+        """Tell the owner of the app that a session is dead (only for real auth errors)."""
+        if is_auth_error(exc) and self.on_invalid:
             try:
-                await self._ensure_silence()
+                await self.on_invalid(session_str)
             except Exception:  # noqa: BLE001
-                log.exception("could not prepare VC audio")
+                log.exception("on_invalid callback failed")
 
-    async def _get_call(self, session_str: str):
-        if session_str in self._calls:
-            return self._calls[session_str]
-        client, owned = await self._acquire(session_str)
-        call = PyTgCalls(client)
-        await call.start()
-        self._calls[session_str] = (client, call, owned)
-        return self._calls[session_str]
+    async def check_session(self, session_str: str) -> tuple[str, str | None]:
+        """Verify with Telegram that a session is really logged in.
 
-    def vc_status(self, chat_id: str) -> int:
-        return len(self._vc_members.get(chat_id, ()))
-
-    async def vc_join(
-        self, sessions: list[tuple[int, str, str]], chat_id: str, count: int
-    ) -> dict:
-        """Join `count` random accounts into the chat's ACTIVE voice chat (silent listeners)."""
-        if not VC_AVAILABLE:
-            return {"requested": count, "joined": 0, "implemented": False,
-                    "errors": ["py-tgcalls not installed"]}
-        members = self._vc_members.setdefault(chat_id, set())
-        candidates = [s for s in sessions if s[2] not in members]
-        random.shuffle(candidates)
-        need = max(0, count - len(members))
-        pool = candidates[:need]
-
-        res: dict = {"requested": count, "joined": 0, "failed": 0, "errors": [],
-                     "implemented": True, "in_vc": len(members)}
-        if not pool:
-            return res
+        Returns ("active"|"logged_out"|"unknown", detail). "unknown" = could not reach Telegram,
+        which must never be treated as a logout."""
+        client = owned = None
         try:
-            silence = await self._ensure_silence()
+            client, owned = await self._acquire(session_str)
+            if not client.is_connected():
+                await client.connect()
+            if not await client.is_user_authorized():
+                return "logged_out", "session is no longer authorized"
+            me = await client.get_me()
+            if me is None:
+                return "logged_out", "get_me returned nothing"
+            return "active", None
         except Exception as exc:  # noqa: BLE001
-            res["errors"].append(_short(exc))
-            return res
-
-        sem = asyncio.Semaphore(VC_CONCURRENCY)
-
-        async def one(session_str: str) -> None:
-            async with sem:
-                await asyncio.sleep(random.uniform(1.0, 4.0))
+            if is_auth_error(exc):
+                return "logged_out", type(exc).__name__
+            return "unknown", _short(exc)
+        finally:
+            if client is not None and owned:
                 try:
-                    client, call, _ = await self._get_call(session_str)
-                    await self._resolve(client, chat_id, None)  # entity cache for pytgcalls
-                    await call.play(int(chat_id), silence, GroupCallConfig(auto_start=False))
-                    members.add(session_str)
-                    res["joined"] += 1
-                except Exception as exc:  # noqa: BLE001
-                    log.exception("vc join failed")
-                    res["failed"] += 1
-                    name = type(exc).__name__
-                    msg = "No active voice chat in this channel" if name == "NoActiveGroupCall" else _short(exc)
-                    if msg not in res["errors"] and len(res["errors"]) < 3:
-                        res["errors"].append(msg)
-
-        await asyncio.gather(*(one(s[2]) for s in pool))
-        res["in_vc"] = len(members)
-        return res
-
-    async def vc_leave(self, chat_id: str) -> dict:
-        members = self._vc_members.pop(chat_id, set())
-        left = 0
-        for session_str in list(members):
-            entry = self._calls.get(session_str)
-            if not entry:
-                continue
-            client, call, owned = entry
-            try:
-                await call.leave_call(int(chat_id))
-                left += 1
-            except Exception:  # noqa: BLE001
-                log.warning("leave_call failed (maybe already out)")
-            # drop idle accounts to free memory
-            if not any(session_str in m for m in self._vc_members.values()):
-                self._calls.pop(session_str, None)
-                if owned:
-                    try:
-                        await client.disconnect()
-                    except Exception:  # noqa: BLE001
-                        pass
-        return {"left": left, "implemented": VC_AVAILABLE}
+                    await client.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass

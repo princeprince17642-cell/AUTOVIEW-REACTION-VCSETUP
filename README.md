@@ -1,32 +1,36 @@
 # AUTOVIEW-REACTION-VCSETUP
 
-Telegram multi-account controller bot (aiogram 3 + Telethon + aiosqlite).
+Telegram multi-account controller (aiogram 3 + Telethon + PostgreSQL). Auto views, auto reactions, automatic voice-chat join, Mini App dashboard.
 
-```
-Dockerfile  requirements.txt  config.py  database.py  main.py
+## Env vars (Railway -> bot service -> Variables)
+| Variable | Required | Notes |
+|---|---|---|
+| `BOT_TOKEN`, `API_ID`, `API_HASH`, `ADMIN_ID` | yes | as before |
+| `DATABASE_URL` | **yes (for persistence)** | `${{Postgres.DATABASE_URL}}` (reference to the Railway PostgreSQL service) |
+| `SESSION_ENCRYPTION_KEY` | recommended | Fernet key that encrypts Telegram sessions in the DB. Generate once, never change: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
+| `WEBAPP_URL` | optional | else `RAILWAY_PUBLIC_DOMAIN` is used |
+| `VC_POLL_SECONDS` | optional | default 45 (min 20) |
+| `ACCOUNT_CHECK_MINUTES` | optional | default 30 (min 5) |
+| `DB_PATH` | optional | only used when `DATABASE_URL` is empty (local SQLite fallback) |
 
-```
+## Railway PostgreSQL setup
+1. Project -> **+ New** -> **Database** -> **Add PostgreSQL**.
+2. Open your **bot service** -> **Variables** -> **New Variable** -> name `DATABASE_URL`, value `${{Postgres.DATABASE_URL}}` (use the exact name of your Postgres service). Railway then also redeploys.
+3. Add `SESSION_ENCRYPTION_KEY` (see above). Keep a copy somewhere safe: without it saved sessions cannot be read.
+4. Deploy. Logs must show `PostgreSQL connected` and `Database ready (postgresql)`.
+5. Tables are created automatically (versioned migrations). If an old SQLite file exists it is imported once and never modified.
 
-## Env vars (Railway -> Variables)
-`BOT_TOKEN`, `API_ID`, `API_HASH`, `ADMIN_ID`, `DB_PATH` (default `data/bot.db`)
+## What is stored (all in PostgreSQL)
+accounts (encrypted session, status active/logged_out), channels, channel_rules (views / reactions / VC counts, ON/OFF), settings, activity_log (dashboard history), schema_migrations.
 
-## Persistence
-Account sessions live in SQLite. Mount a Railway **Volume at `/app/data`**, otherwise every redeploy wipes all logged-in accounts.
+## Accounts
+`/addaccount`, `/verify`, `/password` or the dashboard. Every ~30 min (and whenever Telegram rejects a session) each session is verified against Telegram. Logged-out sessions leave the active list, show as **Offline numbers** in the dashboard and are skipped by views, reactions and VC. Adding the number again revives it.
 
-## Commands (admin only)
-`/addaccount +91..` -> `/verify 1-2-3-4-5` -> (`/password <2fa>`) -> `/accounts`, `/removeaccount`
-`/join <invite_link>` (all accounts join, replies with the chat_id) -> `/setrule <chat_id> <views> <reactions> <vc>` -> `/rules`, `/vcstatus <chat_id>`
+## Voice chats (automatic)
+Detection = watcher update + 45 s poll. Only the configured number of valid accounts join, once each, with back-off on errors. They stay until the VC is confirmed ended. "Leave VC" pauses auto-join until the next new voice chat. A VC must already be running; the bot never starts one.
 
-## Automation
-- Stage 1: forward any channel post to the bot -> its rule runs (views via `GetMessagesViewsRequest`, shuffled positive reactions).
-- Stage 2: the first active account watches channels and triggers the rule on every new post automatically (it must be a member; `/join` handles that).
-- Stage 3: VC join/leave is a hook (`AutomationService.vc_join/vc_leave`); implement with `py-tgcalls` + the ffmpeg already in the image.
+## Live activity
+Dashboard -> Home -> Live activity (refreshes every 5 s): Voice Chat Detected / Active, Account Joining / Joined / Disconnected, Voice Chat Ended, Connection Error. The bot only sends a Telegram message for important alerts (logged-out account, VC engine unavailable, undecryptable sessions), once per 6 h each.
 
-## Dashboard (Telegram Mini App)
-1. Railway -> service -> Settings -> Networking -> **Generate Domain** (the bot reads `RAILWAY_PUBLIC_DOMAIN` automatically; or set `WEBAPP_URL=https://your-domain`).
-2. Redeploy, then send `/start` or `/dashboard` to the bot -> **Open Dashboard** (a "Dashboard" menu button also appears next to the message box).
-3. Home tab: add numbers (OTP/2FA), remove numbers, live activity. Your Channels tab: join all numbers via invite link, set views / reactions / VC counts (out of N numbers) and an Auto ON/OFF switch per channel.
-Access is restricted to ADMIN_ID via Telegram-signed initData.
-
-## Voice chats
-Accounts join a channel's voice chat silently (py-tgcalls + ffmpeg) when a VC starts and leave when it ends. A VC must already be active; the bot never starts one. Use "Join VC now" in the dashboard for a VC that is already running. Each account in a VC uses RAM/CPU, so keep the VC count modest on small Railway plans.
+## Tests
+`pip install pytest pytest-asyncio` then `pytest tests` (database tests need a local PostgreSQL at 127.0.0.1:5433, db `railway`; see tests/test_database.py).
