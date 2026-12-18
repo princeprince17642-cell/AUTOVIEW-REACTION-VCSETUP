@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Controller Dashboard</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#0a0e1a;--card:#121a2e;--card2:#18223b;--line:#25304d;--txt:#e8ecf8;--mut:#8b97b8;
+--a1:#6366f1;--a2:#22d3ee;--ok:#34d399;--bad:#f87171;--warn:#fbbf24}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:0 16px calc(96px + env(safe-area-inset-bottom));min-height:100vh;
+background:radial-gradient(900px 400px at 85% -10%,rgba(99,102,241,.25),transparent),radial-gradient(700px 400px at -10% 0,rgba(34,211,238,.14),transparent),var(--bg)}
+header{padding:calc(18px + env(safe-area-inset-top)) 0 10px;display:flex;align-items:center;justify-content:space-between}
+h1{font-size:22px;margin:0;font-weight:700;letter-spacing:-.3px}
+h1 span{background:linear-gradient(90deg,var(--a1),var(--a2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:var(--mut);font-size:13px;margin-top:2px}
+.pill{font-size:12px;padding:5px 10px;border-radius:99px;background:rgba(52,211,153,.12);color:var(--ok);border:1px solid rgba(52,211,153,.3)}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 12px}
+.stat b{display:block;font-size:26px;line-height:1.1}
+.stat small{color:var(--mut);font-size:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}
+.card h3{margin:0 0 4px;font-size:16px}
+.card p.d{margin:0 0 12px;color:var(--mut);font-size:13px}
+input[type=text],input[type=password],input[type=tel]{width:100%;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:12px;padding:13px 14px;font-size:15px;outline:none;margin-bottom:10px}
+input:focus{border-color:var(--a1)}
+button{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:12px 16px;color:#fff;font-weight:600;font-size:14px;background:linear-gradient(135deg,var(--a1),#4f46e5)}
+button.full{width:100%}
+button.ghost{background:var(--card2);border:1px solid var(--line);color:var(--txt)}
+button.danger{background:rgba(248,113,113,.14);color:var(--bad);border:1px solid rgba(248,113,113,.3)}
+button:disabled{opacity:.5}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.acc{padding:11px 0;border-top:1px solid var(--line);font-size:15px}
+.acc:first-of-type{border-top:0}
+.acc .n{display:flex;align-items:center;gap:10px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.sm{padding:7px 11px;font-size:12px}
+.act{font-size:13px;padding:8px 0;border-top:1px solid var(--line);color:#cdd5ee}
+.act:first-of-type{border-top:0}.act time{color:var(--mut);font-size:11px;display:block}
+.empty{color:var(--mut);font-size:13px;padding:6px 0}
+.ctrl{margin:14px 0}
+.ctrl .row span{font-size:14px}.ctrl .row em{font-style:normal;color:var(--a2);font-weight:700;font-size:14px}
+input[type=range]{width:100%;margin:8px 0 0;accent-color:var(--a1);height:28px}
+.sw{position:relative;width:48px;height:28px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;background:var(--card2);border:1px solid var(--line);border-radius:99px;transition:.2s}
+.sw i:before{content:"";position:absolute;left:3px;top:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+i{background:var(--ok);border-color:var(--ok)}
+.sw input:checked+i:before{transform:translateX(20px)}
+.ch-title{font-weight:700;font-size:16px}.ch-id{color:var(--mut);font-size:12px;word-break:break-all}
+.note{font-size:12px;color:var(--warn);background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);padding:8px 10px;border-radius:10px;margin-top:8px}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(10,14,26,.92);backdrop-filter:blur(14px);border-top:1px solid var(--line)}
+nav button{flex:1;background:transparent;color:var(--mut);border:1px solid transparent;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;padding:8px}
+nav button svg{width:22px;height:22px}
+nav button.on{color:#fff;background:rgba(99,102,241,.18);border-color:rgba(99,102,241,.45)}
+#toast{position:fixed;left:50%;top:calc(14px + env(safe-area-inset-top));transform:translate(-50%,-90px);background:var(--card2);border:1px solid var(--line);padding:11px 16px;border-radius:12px;font-size:14px;transition:.3s;z-index:9;max-width:90vw}
+#toast.show{transform:translate(-50%,0)}
+.lock{text-align:center;padding:80px 20px;color:var(--mut)}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:s .7s linear infinite;vertical-align:-2px;margin-right:6px}
+@keyframes s{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="toast"></div>
+<div id="app"></div>
+<nav id="nav" style="display:none">
+  <button id="t-home" class="on" onclick="go('home')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-8 9 8v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>Home</button>
+  <button id="t-ch" onclick="go('channels')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v12H8l-4 4z"/></svg>Your Channels</button>
+</nav>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); try{tg.setHeaderColor('#0a0e1a');tg.setBackgroundColor('#0a0e1a');}catch(e){} }
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let S = {accounts: [], channels: [], activity: []};
+let tab = 'home', step = 'phone', busy = false, actTimer = null;
+
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('show'),3200)}
+
+async function api(path, body){
+  const r = await fetch(path, {method: body===undefined?'GET':'POST',
+    headers: {'Content-Type':'application/json','X-Init-Data': tg ? tg.initData : ''},
+    body: body===undefined?undefined:JSON.stringify(body)});
+  if (r.status===401||r.status===403) throw new Error('Not authorized');
+  return r.json();
+}
+async function load(){ const d = await api('/api/state'); if(d.ok) S = d; }
+
+function ago(ts){const s=Math.max(0,Math.floor(Date.now()/1000-ts));
+  if(s<60)return s+'s ago'; if(s<3600)return Math.floor(s/60)+'m ago'; if(s<86400)return Math.floor(s/3600)+'h ago'; return Math.floor(s/86400)+'d ago'}
+function actHtml(){ return S.activity.length ? S.activity.slice(0,15).map(a=>`<div class="act">${esc(a.text)}<time>${ago(a.ts)}</time></div>`).join('') : '<div class="empty">Nothing yet. New posts will show up here.</div>'; }
+
+function loginCard(){
+  if(step==='phone') return `<input id="phone" type="tel" placeholder="+91XXXXXXXXXX" autocomplete="off"><button class="full" onclick="sendPhone()">Send OTP</button>`;
+  if(step==='otp') return `<input id="otp" type="text" inputmode="numeric" placeholder="1-2-3-4-5" autocomplete="off"><button class="full" onclick="sendOtp()">Verify</button><div class="note">Type the code with dashes (1-2-3-4-5). Telegram may cancel a plain pasted code.</div><p style="margin:10px 0 0"><button class="ghost sm" onclick="step='phone';render()">Back</button></p>`;
+  return `<input id="pw" type="password" placeholder="2FA password" autocomplete="off"><button class="full" onclick="sendPw()">Login</button>`;
+}
+
+function home(){
+  const on = S.channels.filter(c=>c.enabled).length;
+  return `
+  <div class="grid">
+    <div class="stat"><b>${S.accounts.length}</b><small>Numbers</small></div>
+    <div class="stat"><b>${S.channels.length}</b><small>Channels</small></div>
+    <div class="stat"><b>${on}</b><small>Auto ON</small></div>
+  </div>
+  <div class="card"><h3>Add number</h3><p class="d">Log in any Telegram account. Add as many as you want.</p><div id="login">${loginCard()}</div></div>
+  <div class="card"><div class="row"><h3>Your numbers</h3><span class="sub">${S.accounts.length} active</span></div>
+    ${S.accounts.length ? S.accounts.map(a=>`<div class="acc row"><div class="n"><span class="dot"></span>${esc(a.phone)}</div><button class="danger sm" onclick="rmAcc('${esc(a.phone)}')">Remove</button></div>`).join('') : '<div class="empty">No numbers yet.</div>'}
+  </div>
+  <div class="card"><div class="row"><h3>Live activity</h3><button class="ghost sm" onclick="refreshAct()">Refresh</button></div><div id="activity">${actHtml()}</div></div>`;
+}
+
+function chCard(c){
+  const max = S.accounts.length, id = esc(c.chat_id);
+  const sl = (key,label,val) => `<div class="ctrl"><div class="row"><span>${label}</span><em id="${key}-${id}-v">${Math.min(val,max)} / ${max}</em></div>
+    <input type="range" min="0" max="${max}" value="${Math.min(val,max)}" oninput="document.getElementById('${key}-${id}-v').textContent=this.value+' / ${max}'" id="${key}-${id}"></div>`;
+  return `<div class="card" data-id="${id}">
+    <div class="row"><div><div class="ch-title">${esc(c.title||'Channel')}</div><div class="ch-id">${id}</div></div>
+      <label class="sw"><input type="checkbox" id="en-${id}" ${c.enabled?'checked':''}><i></i></label></div>
+    ${sl('v','👁 Views',c.views)}${sl('r','❤️ Reactions',c.reactions)}${sl('c','🎙 Voice chat members',c.vc)}
+    <div class="note">VC joining: the setting is saved, but the join engine is not enabled yet.</div>
+    <div class="row" style="margin-top:12px;gap:8px"><button class="full" onclick="saveRule('${id}')">Save</button><button class="danger" onclick="delCh('${id}')">Delete</button></div>
+  </div>`;
+}
+
+function channels(){
+  return `<div class="card"><h3>Add channel</h3><p class="d">Paste an invite link. All your numbers will join it.</p>
+    <input id="link" type="text" placeholder="https://t.me/+xxxxxxxx" autocomplete="off">
+    <button class="full" id="joinbtn" onclick="joinCh()">Join with all numbers</button><div id="jobbox"></div></div>
+    <div class="row" style="margin-top:18px"><h3 style="margin:0">Your channels</h3><span class="sub">pick how many of ${S.accounts.length} numbers act</span></div>
+    ${S.channels.length ? S.channels.map(chCard).join('') : '<div class="card empty">No channels yet. Add one above.</div>'}`;
+}
+
+function render(){
+  $('#nav').style.display='flex';
+  $('#t-home').classList.toggle('on',tab==='home'); $('#t-ch').classList.toggle('on',tab==='channels');
+  $('#app').innerHTML = `<header><div><h1>Auto<span>View</span> Controller</h1><div class="sub">Multi-account dashboard</div></div><div class="pill">● live</div></header>` + (tab==='home'?home():channels());
+}
+async function go(t){ tab=t; try{await load();}catch(e){} render(); }
+
+async function guard(fn){ if(busy) return; busy=true; try{ await fn(); }catch(e){ toast(e.message||'Error'); } busy=false; }
+
+function sendPhone(){ guard(async()=>{ const p=$('#phone').value.trim(); if(!p) return toast('Enter phone');
+  const d=await api('/api/account/start',{phone:p}); toast(d.message.split('\n')[0]); if(d.sent){step='otp';render();} }); }
+function sendOtp(){ guard(async()=>{ const d=await api('/api/account/verify',{code:$('#otp').value}); await after(d); }); }
+function sendPw(){ guard(async()=>{ const d=await api('/api/account/password',{password:$('#pw').value}); await after(d); }); }
+async function after(d){ toast(d.message); if(d.needs_password){step='pw';render();return;}
+  if(d.success){ step='phone'; await load(); render(); } }
+function rmAcc(p){ if(!confirm('Remove '+p+'?')) return; guard(async()=>{ await api('/api/account/remove',{phone:p}); await load(); render(); }); }
+
+function joinCh(){ guard(async()=>{ const l=$('#link').value.trim(); if(!l) return toast('Paste invite link');
+  const d=await api('/api/channel/join',{link:l}); if(!d.ok) return toast(d.error);
+  $('#joinbtn').disabled=true; const box=$('#jobbox'); box.innerHTML='<p class="sub"><span class="spin"></span>Joining all numbers... this can take a while.</p>';
+  for(;;){ await new Promise(r=>setTimeout(r,2500)); const j=(await api('/api/job/'+d.job_id)).job;
+    if(j.status==='running') continue;
+    if(j.status==='done'){ toast(`Joined ${j.joined}, already ${j.already_in}, failed ${j.failed}`); await load(); render(); }
+    else { toast(j.error||'Join failed'); box.innerHTML=''; $('#joinbtn').disabled=false; }
+    break; } }); }
+
+function saveRule(id){ guard(async()=>{ const g=k=>parseInt(document.getElementById(k+'-'+id).value||0);
+  const d=await api('/api/rule',{chat_id:id,views:g('v'),reactions:g('r'),vc:g('c'),enabled:document.getElementById('en-'+id).checked});
+  toast(d.ok?'Saved ✓':d.error); await load(); }); }
+function delCh(id){ if(!confirm('Delete this channel and its rule?')) return; guard(async()=>{ await api('/api/channel/delete',{chat_id:id}); await load(); render(); }); }
+
+async function refreshAct(){ try{ const d=await api('/api/activity'); S.activity=d.activity; const el=$('#activity'); if(el) el.innerHTML=actHtml(); }catch(e){} }
+
+(async function init(){
+  if(!tg || !tg.initData){ $('#app').innerHTML='<div class="lock"><h2>Open from Telegram</h2><p>Open this dashboard from your bot (Dashboard button).</p></div>'; return; }
+  try{ await load(); render(); }catch(e){ $('#app').innerHTML='<div class="lock"><h2>Access denied</h2><p>This dashboard is admin-only.</p></div>'; return; }
+  setInterval(()=>{ if(tab==='home') refreshAct(); }, 10000);
+})();
+</script>
+</body>
+</html>

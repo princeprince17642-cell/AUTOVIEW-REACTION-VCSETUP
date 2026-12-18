@@ -4,7 +4,7 @@ Telegram multi-account controller bot (aiogram 3 + Telethon + aiosqlite).
 
 ```
 Dockerfile  requirements.txt  config.py  database.py  main.py
-services/__init__.py  services/account_manager.py  services/automation.py
+
 ```
 
 ## Env vars (Railway -> Variables)

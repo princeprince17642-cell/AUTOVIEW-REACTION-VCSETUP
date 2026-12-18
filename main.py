@@ -16,8 +16,8 @@ from aiohttp import web
 
 from config import load_config
 from database import Database
-from services.account_manager import AccountManager
-from services.automation import AutomationService
+from account_manager import AccountManager
+from automation import AutomationService
 from webapp import create_app
 
 logging.basicConfig(

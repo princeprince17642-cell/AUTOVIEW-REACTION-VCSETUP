@@ -14,7 +14,7 @@ from aiohttp import web
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 
 log = logging.getLogger(__name__)
-STATIC = Path(__file__).parent / "static"
+STATIC = Path(__file__).parent
 
 
 def create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity: deque) -> web.Application:
