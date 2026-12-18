@@ -1,6 +1,13 @@
 import os
 from dataclasses import dataclass
 
+try:  # optional: load a local .env when running outside Railway
+    from dotenv import load_dotenv
+
+    load_dotenv()
+except ImportError:  # pragma: no cover
+    pass
+
 
 @dataclass
 class Config:
@@ -16,17 +23,22 @@ def load_config() -> Config:
     api_id_raw = os.getenv("API_ID", "").strip()
     api_hash = os.getenv("API_HASH", "").strip()
     admin_id_raw = os.getenv("ADMIN_ID", "").strip()
-    db_path = os.getenv("DB_PATH", "data/bot.db").strip()
+    db_path = os.getenv("DB_PATH", "data/bot.db").strip() or "data/bot.db"
 
     if not bot_token or not api_id_raw or not api_hash or not admin_id_raw:
         raise RuntimeError(
             "Missing required env vars: BOT_TOKEN, API_ID, API_HASH, ADMIN_ID"
         )
+    try:
+        api_id = int(api_id_raw)
+        admin_id = int(admin_id_raw)
+    except ValueError as exc:
+        raise RuntimeError("API_ID and ADMIN_ID must be integers") from exc
 
     return Config(
         bot_token=bot_token,
-        api_id=int(api_id_raw),
+        api_id=api_id,
         api_hash=api_hash,
-        admin_id=int(admin_id_raw),
+        admin_id=admin_id,
         db_path=db_path,
     )

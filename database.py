@@ -1,4 +1,5 @@
 import os
+
 import aiosqlite
 
 SCHEMA_SQL = """
@@ -41,6 +42,7 @@ class Database:
             await db.executescript(SCHEMA_SQL)
             await db.commit()
 
+    # ---------------- accounts ----------------
     async def upsert_account(self, phone: str, session_string: str) -> None:
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
@@ -58,11 +60,25 @@ class Database:
     async def get_active_accounts(self) -> list[tuple[int, str, str]]:
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
-                "SELECT id, phone, session_string FROM accounts WHERE is_active = 1 ORDER BY id ASC"
+                "SELECT id, phone, session_string FROM accounts "
+                "WHERE is_active = 1 ORDER BY id ASC"
             )
-            return await cursor.fetchall()
+            rows = await cursor.fetchall()
+            return [(r[0], r[1], r[2]) for r in rows]
 
-    async def save_channel(self, chat_id: str, title: str | None, invite_link: str | None) -> None:
+    async def deactivate_account(self, phone: str) -> bool:
+        async with aiosqlite.connect(self.db_path) as db:
+            cur = await db.execute(
+                "UPDATE accounts SET is_active = 0 WHERE phone = ? AND is_active = 1",
+                (phone,),
+            )
+            await db.commit()
+            return cur.rowcount > 0
+
+    # ---------------- channels ----------------
+    async def save_channel(
+        self, chat_id: str, title: str | None, invite_link: str | None
+    ) -> None:
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
                 """
@@ -76,6 +92,7 @@ class Database:
             )
             await db.commit()
 
+    # ---------------- rules ----------------
     async def set_rule(
         self, chat_id: str, views_count: int, reactions_count: int, vc_count: int
     ) -> None:
@@ -96,9 +113,25 @@ class Database:
             await db.commit()
 
     async def get_rule(self, chat_id: str) -> tuple[int, int, int, int] | None:
+        """Returns (views, reactions, vc, enabled) or None."""
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
-                "SELECT views_count, reactions_count, vc_count, enabled FROM channel_rules WHERE chat_id = ?",
+                "SELECT views_count, reactions_count, vc_count, enabled "
+                "FROM channel_rules WHERE chat_id = ?",
                 (chat_id,),
             )
-            return await cursor.fetchone()
+            row = await cursor.fetchone()
+            return (row[0], row[1], row[2], row[3]) if row else None
+
+    async def list_rules(self) -> list[tuple[str, int, int, int, int, str | None]]:
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT r.chat_id, r.views_count, r.reactions_count, r.vc_count,
+                       r.enabled, c.title
+                FROM channel_rules r
+                LEFT JOIN channels c ON c.chat_id = r.chat_id
+                ORDER BY r.updated_at DESC
+                """
+            )
+            return [tuple(r) for r in await cursor.fetchall()]  # type: ignore[misc]
