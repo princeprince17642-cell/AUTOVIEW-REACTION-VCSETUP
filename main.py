@@ -1,14 +1,24 @@
 import asyncio
 import logging
+import time
+from collections import deque
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import Command
-from aiogram.types import Message
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    MenuButtonWebApp,
+    Message,
+    WebAppInfo,
+)
+from aiohttp import web
 
 from config import load_config
 from database import Database
 from services.account_manager import AccountManager
 from services.automation import AutomationService
+from webapp import create_app
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
@@ -31,6 +41,10 @@ async def main() -> None:
     bot = Bot(token=cfg.bot_token)
     dp = Dispatcher()
     background: set[asyncio.Task] = set()
+    activity: deque = deque(maxlen=60)
+
+    def log_act(text: str) -> None:
+        activity.append({"ts": time.time(), "text": text})
 
     def is_admin(message: Message) -> bool:
         return bool(message.from_user and message.from_user.id == cfg.admin_id)
@@ -61,6 +75,7 @@ async def main() -> None:
             out = await execute_rule(chat_id, username, msg_id)
             if out:
                 log.info("auto-rule %s msg %s -> %s", chat_id, msg_id, out)
+                log_act(f"Post {msg_id} in {chat_id}: {out}")
                 try:
                     await bot.send_message(
                         cfg.admin_id, f"Auto: {chat_id} post {msg_id}\n{out}"
@@ -72,12 +87,31 @@ async def main() -> None:
         background.add(task)
         task.add_done_callback(background.discard)
 
+    async def on_vc_started(chat_id: str) -> None:
+        rule = await db.get_rule(chat_id)
+        if not rule or rule[3] == 0 or rule[2] == 0:
+            return
+        rows = await db.get_active_accounts()
+        res = await automation.vc_join(rows, chat_id, rule[2])
+        log_act(f"VC started in {chat_id}: {res}")
+
     async def ensure_watcher() -> None:
         rows = await db.get_active_accounts()
         if rows:
-            ok = await automation.start_watcher(rows[0][2], on_channel_post)
+            ok = await automation.start_watcher(
+                rows[0][2], on_channel_post, on_vc_started
+            )
             if not ok:
                 log.warning("Watcher account %s is not authorized", rows[0][1])
+
+    def dash_markup() -> InlineKeyboardMarkup | None:
+        if not cfg.webapp_url:
+            return None
+        return InlineKeyboardMarkup(
+            inline_keyboard=[
+                [InlineKeyboardButton(text="Open Dashboard", web_app=WebAppInfo(url=cfg.webapp_url))]
+            ]
+        )
 
     # ------------------------------ commands ------------------------------
     @dp.message(Command("start"))
@@ -96,8 +130,22 @@ async def main() -> None:
             "/rules\n"
             "/vcstatus <chat_id>\n\n"
             "Rules fire automatically on new channel posts (first account watches; "
-            "it must be in the channel). Forwarding a post to me also triggers it."
+            "it must be in the channel). Forwarding a post to me also triggers it.",
+            reply_markup=dash_markup(),
         )
+
+    @dp.message(Command("dashboard"))
+    async def cmd_dashboard(message: Message) -> None:
+        if not is_admin(message):
+            return
+        kb = dash_markup()
+        if kb:
+            await message.answer("Your dashboard:", reply_markup=kb)
+        else:
+            await message.answer(
+                "Dashboard URL missing. In Railway: Settings -> Networking -> Generate "
+                "Domain, then redeploy (or set WEBAPP_URL)."
+            )
 
     @dp.message(Command("addaccount"))
     async def cmd_add_account(message: Message) -> None:
@@ -258,11 +306,28 @@ async def main() -> None:
         )
 
     await bot.delete_webhook(drop_pending_updates=True)
+
+    # Mini App web server (Railway injects PORT)
+    app = create_app(cfg, db, accounts_mgr, automation, ensure_watcher, activity)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", cfg.port).start()
+    log.info("Dashboard server on port %s (url: %s)", cfg.port, cfg.webapp_url or "not set")
+    if cfg.webapp_url:
+        try:  # "Dashboard" button next to the message box in the admin chat
+            await bot.set_chat_menu_button(
+                chat_id=cfg.admin_id,
+                menu_button=MenuButtonWebApp(text="Dashboard", web_app=WebAppInfo(url=cfg.webapp_url)),
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("Could not set menu button (send /start to the bot once)")
+
     await ensure_watcher()
     try:
         await dp.start_polling(bot)
     finally:
         await automation.stop_watcher()
+        await runner.cleanup()
 
 
 if __name__ == "__main__":

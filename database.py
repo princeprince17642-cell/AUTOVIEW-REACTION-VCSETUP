@@ -94,21 +94,26 @@ class Database:
 
     # ---------------- rules ----------------
     async def set_rule(
-        self, chat_id: str, views_count: int, reactions_count: int, vc_count: int
+        self,
+        chat_id: str,
+        views_count: int,
+        reactions_count: int,
+        vc_count: int,
+        enabled: int = 1,
     ) -> None:
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute(
                 """
                 INSERT INTO channel_rules (chat_id, views_count, reactions_count, vc_count, enabled)
-                VALUES (?, ?, ?, ?, 1)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(chat_id) DO UPDATE SET
                     views_count = excluded.views_count,
                     reactions_count = excluded.reactions_count,
                     vc_count = excluded.vc_count,
-                    enabled = 1,
+                    enabled = excluded.enabled,
                     updated_at = CURRENT_TIMESTAMP
                 """,
-                (chat_id, views_count, reactions_count, vc_count),
+                (chat_id, views_count, reactions_count, vc_count, 1 if enabled else 0),
             )
             await db.commit()
 
@@ -135,3 +140,28 @@ class Database:
                 """
             )
             return [tuple(r) for r in await cursor.fetchall()]  # type: ignore[misc]
+
+    async def list_channels(self) -> list[dict]:
+        """All known channels (joined or rule-only) merged with their rules."""
+        async with aiosqlite.connect(self.db_path) as db:
+            cursor = await db.execute(
+                """
+                SELECT c.chat_id, c.title, c.invite_link,
+                       COALESCE(r.views_count,0), COALESCE(r.reactions_count,0),
+                       COALESCE(r.vc_count,0), COALESCE(r.enabled,0)
+                FROM channels c LEFT JOIN channel_rules r ON r.chat_id = c.chat_id
+                UNION
+                SELECT r.chat_id, NULL, NULL, r.views_count, r.reactions_count,
+                       r.vc_count, r.enabled
+                FROM channel_rules r
+                WHERE r.chat_id NOT IN (SELECT chat_id FROM channels)
+                """
+            )
+            keys = ("chat_id", "title", "invite_link", "views", "reactions", "vc", "enabled")
+            return [dict(zip(keys, row)) for row in await cursor.fetchall()]
+
+    async def delete_channel(self, chat_id: str) -> None:
+        async with aiosqlite.connect(self.db_path) as db:
+            await db.execute("DELETE FROM channels WHERE chat_id = ?", (chat_id,))
+            await db.execute("DELETE FROM channel_rules WHERE chat_id = ?", (chat_id,))
+            await db.commit()

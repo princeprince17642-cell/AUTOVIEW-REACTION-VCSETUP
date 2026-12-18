@@ -16,6 +16,8 @@ class Config:
     api_hash: str
     admin_id: int
     db_path: str = "data/bot.db"
+    webapp_url: str = ""
+    port: int = 8080
 
 
 def load_config() -> Config:
@@ -35,10 +37,17 @@ def load_config() -> Config:
     except ValueError as exc:
         raise RuntimeError("API_ID and ADMIN_ID must be integers") from exc
 
+    webapp_url = os.getenv("WEBAPP_URL", "").strip().rstrip("/")
+    if not webapp_url and os.getenv("RAILWAY_PUBLIC_DOMAIN"):
+        webapp_url = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip()
+    port = int(os.getenv("PORT", "8080"))
+
     return Config(
         bot_token=bot_token,
         api_id=api_id,
         api_hash=api_hash,
         admin_id=admin_id,
         db_path=db_path,
+        webapp_url=webapp_url,
+        port=port,
     )

@@ -21,3 +21,9 @@ Account sessions live in SQLite. Mount a Railway **Volume at `/app/data`**, othe
 - Stage 1: forward any channel post to the bot -> its rule runs (views via `GetMessagesViewsRequest`, shuffled positive reactions).
 - Stage 2: the first active account watches channels and triggers the rule on every new post automatically (it must be a member; `/join` handles that).
 - Stage 3: VC join/leave is a hook (`AutomationService.vc_join/vc_leave`); implement with `py-tgcalls` + the ffmpeg already in the image.
+
+## Dashboard (Telegram Mini App)
+1. Railway -> service -> Settings -> Networking -> **Generate Domain** (the bot reads `RAILWAY_PUBLIC_DOMAIN` automatically; or set `WEBAPP_URL=https://your-domain`).
+2. Redeploy, then send `/start` or `/dashboard` to the bot -> **Open Dashboard** (a "Dashboard" menu button also appears next to the message box).
+3. Home tab: add numbers (OTP/2FA), remove numbers, live activity. Your Channels tab: join all numbers via invite link, set views / reactions / VC counts (out of N numbers) and an Auto ON/OFF switch per channel.
+Access is restricted to ADMIN_ID via Telegram-signed initData.
