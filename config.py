@@ -21,7 +21,8 @@ class Config:
     database_url: str = ""          # PostgreSQL (Railway). Empty -> local SQLite fallback.
     session_key: str = ""           # Fernet key for encrypting sessions at rest
     vc_poll_seconds: int = 4        # how often channels are checked for a live voice chat
-    account_check_minutes: int = 30  # how often sessions are verified
+    account_check_minutes: int = 10  # how often sessions are verified
+    otp_poll_seconds: int = 20       # how often each account is checked for a new login code
 
 
 def load_config() -> Config:
@@ -63,5 +64,6 @@ def load_config() -> Config:
         database_url=os.getenv("DATABASE_URL", "").strip(),
         session_key=os.getenv("SESSION_ENCRYPTION_KEY", "").strip(),
         vc_poll_seconds=_int("VC_POLL_SECONDS", 4, 3),
-        account_check_minutes=_int("ACCOUNT_CHECK_MINUTES", 30, 5),
+        account_check_minutes=_int("ACCOUNT_CHECK_MINUTES", 10, 3),
+        otp_poll_seconds=_int("OTP_POLL_SECONDS", 20, 10),
     )

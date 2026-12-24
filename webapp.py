@@ -91,7 +91,8 @@ def create_app(
         active = [a for a in all_accounts if a["status"] == "active"]
         offline = [a for a in all_accounts if a["status"] != "active"]
         return ok(
-            accounts=[{"phone": a["phone"]} for a in active],          # Active accounts only
+            accounts=[{"phone": a["phone"], "otp_code": a.get("otp_code"), "otp_at": a.get("otp_at")}
+                      for a in active],          # Active accounts only
             offline=[{"phone": a["phone"], "status": a["status"], "error": a["error"]}
                      for a in offline],
             channels=channels,

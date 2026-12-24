@@ -21,6 +21,7 @@ from secure import SessionCipher
 from account_manager import AccountManager
 from automation import AutomationService
 from vc_manager import VCManager
+from otp_watcher import OTPWatcher
 from webapp import create_app, fmt_stats, fmt_vc
 
 logging.basicConfig(
@@ -91,6 +92,7 @@ async def main() -> None:
             log.warning("could not send admin alert")
 
     vc = VCManager(automation, db, emit, cfg.vc_poll_seconds)
+    otp_watch = OTPWatcher(automation, db, emit, cfg.otp_poll_seconds)
 
     def is_admin(message: Message) -> bool:
         return bool(message.from_user and message.from_user.id == cfg.admin_id)
@@ -150,12 +152,13 @@ async def main() -> None:
             return  # could not reach Telegram: never treat as logout
         changed = await db.set_account_status(account_id, status, detail)
         if changed and status == "logged_out":
-            emit("account", f"Account {mask(phone)} is logged out / session invalid - shown offline",
+            await db.deactivate_account(phone)  # auto-removed from the dashboard, not just "offline"
+            emit("account", f"Account {mask(phone)} was logged out by Telegram - removed automatically",
                  level="error")
             await admin_alert(
                 f"logout:{phone}",
-                f"Account {mask(phone)} was logged out by Telegram. It is now offline in the dashboard; "
-                "add it again with /addaccount to bring it back.",
+                f"Account {mask(phone)} was logged out by Telegram and removed from the dashboard. "
+                "Add it again with /addaccount (or the dashboard) to bring it back.",
             )
             await ensure_watcher()
 
@@ -422,9 +425,11 @@ async def main() -> None:
         await admin_alert("key", "Some saved sessions cannot be decrypted. Restore the original "
                                  "SESSION_ENCRYPTION_KEY (nothing was deleted).")
     spawn(health_loop())
+    otp_watch.start()
     try:
         await dp.start_polling(bot)
     finally:
+        await otp_watch.stop()
         await vc.stop()
         await automation.stop_watcher()
         await runner.cleanup()

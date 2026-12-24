@@ -59,6 +59,24 @@ input[type=range]{width:100%;margin:8px 0 0;accent-color:var(--a1);height:28px}
 .sw input:checked+i:before{transform:translateX(20px)}
 .ch-title{font-weight:700;font-size:16px}.ch-id{color:var(--mut);font-size:12px;word-break:break-all}
 .note{font-size:12px;color:var(--warn);background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);padding:8px 10px;border-radius:10px;margin-top:8px}
+.cc-row{display:flex;gap:8px;margin-bottom:10px}
+.cc-btn{flex:none;width:118px;display:flex;align-items:center;gap:6px;background:var(--card2);border:1px solid var(--line);color:var(--txt);border-radius:12px;padding:0 10px;font-size:15px;justify-content:space-between}
+.cc-btn .fl{font-size:18px}
+.cc-row input{margin-bottom:0}
+.sheet-wrap{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:20;display:flex;align-items:flex-end}
+.sheet{background:var(--card);border:1px solid var(--line);border-top-left-radius:20px;border-top-right-radius:20px;width:100%;max-height:78vh;display:flex;flex-direction:column;padding:14px 16px calc(14px + env(safe-area-inset-bottom))}
+.sheet h3{margin:2px 0 10px}
+.sheet-list{overflow-y:auto;flex:1;margin:0 -16px;padding:0 16px}
+.c-opt{display:flex;align-items:center;gap:10px;padding:11px 0;border-top:1px solid var(--line);cursor:pointer}
+.c-opt:first-child{border-top:0}
+.c-opt .fl{font-size:20px;width:26px;text-align:center}
+.c-opt .nm{flex:1;font-size:15px}
+.c-opt .cd{color:var(--mut);font-size:14px}
+.otp-chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:99px;background:rgba(34,211,238,.12);color:var(--a2);border:1px solid rgba(34,211,238,.35);margin-left:8px;cursor:pointer}
+.acc-wrap{border-top:1px solid var(--line);padding:11px 0}
+.acc-wrap:first-of-type{border-top:0}
+.acc-wrap .acc{border:0;padding:0}
+.acc-sub{padding-left:18px;margin-top:4px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(10,14,26,.92);backdrop-filter:blur(14px);border-top:1px solid var(--line)}
 nav button{flex:1;background:transparent;color:var(--mut);border:1px solid transparent;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:12px;padding:8px}
 nav button svg{width:22px;height:22px}
@@ -85,6 +103,10 @@ const tg = window.Telegram && Telegram.WebApp;
 if (tg) { tg.ready(); tg.expand(); try{tg.setHeaderColor('#0a0e1a');tg.setBackgroundColor('#0a0e1a');}catch(e){} }
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COUNTRIES = [["Afghanistan","AF",93],["Albania","AL",355],["Algeria","DZ",213],["American Samoa","AS",1],["Andorra","AD",376],["Angola","AO",244],["Anguilla","AI",1],["Antigua and Barbuda","AG",1],["Argentina","AR",54],["Armenia","AM",374],["Aruba","AW",297],["Ascension Island","AC",247],["Australia","AU",61],["Austria","AT",43],["Azerbaijan","AZ",994],["Bahamas","BS",1],["Bahrain","BH",973],["Bangladesh","BD",880],["Barbados","BB",1],["Belarus","BY",375],["Belgium","BE",32],["Belize","BZ",501],["Benin","BJ",229],["Bermuda","BM",1],["Bhutan","BT",975],["Bolivia, Plurinational State of","BO",591],["Bonaire, Sint Eustatius and Saba","BQ",599],["Bosnia and Herzegovina","BA",387],["Botswana","BW",267],["Brazil","BR",55],["British Indian Ocean Territory","IO",246],["Brunei Darussalam","BN",673],["Bulgaria","BG",359],["Burkina Faso","BF",226],["Burundi","BI",257],["Cabo Verde","CV",238],["Cambodia","KH",855],["Cameroon","CM",237],["Canada","CA",1],["Cayman Islands","KY",1],["Central African Republic","CF",236],["Chad","TD",235],["Chile","CL",56],["China","CN",86],["Christmas Island","CX",61],["Cocos (Keeling) Islands","CC",61],["Colombia","CO",57],["Comoros","KM",269],["Congo","CG",242],["Congo, The Democratic Republic of the","CD",243],["Cook Islands","CK",682],["Costa Rica","CR",506],["Croatia","HR",385],["Cuba","CU",53],["Curaçao","CW",599],["Cyprus","CY",357],["Czechia","CZ",420],["Côte d'Ivoire","CI",225],["Denmark","DK",45],["Djibouti","DJ",253],["Dominica","DM",1],["Dominican Republic","DO",1],["Ecuador","EC",593],["Egypt","EG",20],["El Salvador","SV",503],["Equatorial Guinea","GQ",240],["Eritrea","ER",291],["Estonia","EE",372],["Eswatini","SZ",268],["Ethiopia","ET",251],["Falkland Islands (Malvinas)","FK",500],["Faroe Islands","FO",298],["Fiji","FJ",679],["Finland","FI",358],["France","FR",33],["French Guiana","GF",594],["French Polynesia","PF",689],["Gabon","GA",241],["Gambia","GM",220],["Georgia","GE",995],["Germany","DE",49],["Ghana","GH",233],["Gibraltar","GI",350],["Greece","GR",30],["Greenland","GL",299],["Grenada","GD",1],["Guadeloupe","GP",590],["Guam","GU",1],["Guatemala","GT",502],["Guernsey","GG",44],["Guinea","GN",224],["Guinea-Bissau","GW",245],["Guyana","GY",592],["Haiti","HT",509],["Holy See (Vatican City State)","VA",39],["Honduras","HN",504],["Hong Kong","HK",852],["Hungary","HU",36],["Iceland","IS",354],["India","IN",91],["Indonesia","ID",62],["Iran, Islamic Republic of","IR",98],["Iraq","IQ",964],["Ireland","IE",353],["Isle of Man","IM",44],["Israel","IL",972],["Italy","IT",39],["Jamaica","JM",1],["Japan","JP",81],["Jersey","JE",44],["Jordan","JO",962],["Kazakhstan","KZ",7],["Kenya","KE",254],["Kiribati","KI",686],["Korea, Democratic People's Republic of","KP",850],["Korea, Republic of","KR",82],["Kosovo","XK",383],["Kuwait","KW",965],["Kyrgyzstan","KG",996],["Lao People's Democratic Republic","LA",856],["Latvia","LV",371],["Lebanon","LB",961],["Lesotho","LS",266],["Liberia","LR",231],["Libya","LY",218],["Liechtenstein","LI",423],["Lithuania","LT",370],["Luxembourg","LU",352],["Macao","MO",853],["Madagascar","MG",261],["Malawi","MW",265],["Malaysia","MY",60],["Maldives","MV",960],["Mali","ML",223],["Malta","MT",356],["Marshall Islands","MH",692],["Martinique","MQ",596],["Mauritania","MR",222],["Mauritius","MU",230],["Mayotte","YT",262],["Mexico","MX",52],["Micronesia, Federated States of","FM",691],["Moldova, Republic of","MD",373],["Monaco","MC",377],["Mongolia","MN",976],["Montenegro","ME",382],["Montserrat","MS",1],["Morocco","MA",212],["Mozambique","MZ",258],["Myanmar","MM",95],["Namibia","NA",264],["Nauru","NR",674],["Nepal","NP",977],["Netherlands","NL",31],["New Caledonia","NC",687],["New Zealand","NZ",64],["Nicaragua","NI",505],["Niger","NE",227],["Nigeria","NG",234],["Niue","NU",683],["Norfolk Island","NF",672],["North Macedonia","MK",389],["Northern Mariana Islands","MP",1],["Norway","NO",47],["Oman","OM",968],["Pakistan","PK",92],["Palau","PW",680],["Palestine, State of","PS",970],["Panama","PA",507],["Papua New Guinea","PG",675],["Paraguay","PY",595],["Peru","PE",51],["Philippines","PH",63],["Poland","PL",48],["Portugal","PT",351],["Puerto Rico","PR",1],["Qatar","QA",974],["Romania","RO",40],["Russian Federation","RU",7],["Rwanda","RW",250],["Réunion","RE",262],["Saint Barthélemy","BL",590],["Saint Helena, Ascension and Tristan da Cunha","SH",290],["Saint Kitts and Nevis","KN",1],["Saint Lucia","LC",1],["Saint Martin (French part)","MF",590],["Saint Pierre and Miquelon","PM",508],["Saint Vincent and the Grenadines","VC",1],["Samoa","WS",685],["San Marino","SM",378],["Sao Tome and Principe","ST",239],["Saudi Arabia","SA",966],["Senegal","SN",221],["Serbia","RS",381],["Seychelles","SC",248],["Sierra Leone","SL",232],["Singapore","SG",65],["Sint Maarten (Dutch part)","SX",1],["Slovakia","SK",421],["Slovenia","SI",386],["Solomon Islands","SB",677],["Somalia","SO",252],["South Africa","ZA",27],["South Sudan","SS",211],["Spain","ES",34],["Sri Lanka","LK",94],["Sudan","SD",249],["Suriname","SR",597],["Svalbard and Jan Mayen","SJ",47],["Sweden","SE",46],["Switzerland","CH",41],["Syrian Arab Republic","SY",963],["Taiwan, Province of China","TW",886],["Tajikistan","TJ",992],["Tanzania, United Republic of","TZ",255],["Thailand","TH",66],["Timor-Leste","TL",670],["Togo","TG",228],["Tokelau","TK",690],["Tonga","TO",676],["Trinidad and Tobago","TT",1],["Tristan da Cunha","TA",290],["Tunisia","TN",216],["Turkmenistan","TM",993],["Turks and Caicos Islands","TC",1],["Tuvalu","TV",688],["Türkiye","TR",90],["Uganda","UG",256],["Ukraine","UA",380],["United Arab Emirates","AE",971],["United Kingdom","GB",44],["United States","US",1],["Uruguay","UY",598],["Uzbekistan","UZ",998],["Vanuatu","VU",678],["Venezuela, Bolivarian Republic of","VE",58],["Viet Nam","VN",84],["Virgin Islands, British","VG",1],["Virgin Islands, U.S.","VI",1],["Wallis and Futuna","WF",681],["Western Sahara","EH",212],["Yemen","YE",967],["Zambia","ZM",260],["Zimbabwe","ZW",263],["Åland Islands","AX",358]];
+function flagOf(iso){ if(!/^[A-Z]{2}$/.test(iso)) return '🏳️'; return String.fromCodePoint(...[...iso].map(c=>127397+c.charCodeAt(0))); }
+let selCountry = COUNTRIES.find(c=>c[1]==='IN') || COUNTRIES[0];
+let ccOpen = false, ccQuery = '';
 let S = {accounts: [], offline: [], channels: [], activity: []};
 let tab = 'home', step = 'phone', busy = false, actTimer = null;
 
@@ -105,7 +127,11 @@ const ICON = {vc_detected:'📡', vc_active:'🔴', joining:'⏳', joined:'✅',
 function actHtml(){ return S.activity.length ? S.activity.slice(0,25).map(a=>`<div class="act ${esc(a.level||'info')}"><span class="ic">${ICON[a.kind]||'•'}</span>${esc(a.text)}<time>${ago(a.ts)}</time></div>`).join('') : '<div class="empty">Nothing yet. Voice chat and post activity will show up here.</div>'; }
 
 function loginCard(){
-  if(step==='phone') return `<input id="phone" type="tel" placeholder="+91XXXXXXXXXX" autocomplete="off"><button class="full" onclick="sendPhone()">Send OTP</button>`;
+  if(step==='phone') return `<div class="cc-row">
+    <button type="button" class="cc-btn" onclick="openCC()"><span class="fl">${flagOf(selCountry[1])}</span><span>+${selCountry[2]}</span><span>▾</span></button>
+    <input id="phone" type="tel" inputmode="numeric" placeholder="Phone number" autocomplete="off">
+  </div><button class="full" onclick="sendPhone()">Send OTP</button>
+  <p class="sub" style="margin-top:8px">Selected: ${esc(selCountry[0])} (+${selCountry[2]})</p>`;
   if(step==='otp') return `<input id="otp" type="text" inputmode="numeric" placeholder="1-2-3-4-5" autocomplete="off"><button class="full" onclick="sendOtp()">Verify</button><div class="note">Type the code with dashes (1-2-3-4-5). Telegram may cancel a plain pasted code.</div><p style="margin:10px 0 0"><button class="ghost sm" onclick="step='phone';render()">Back</button></p>`;
   return `<input id="pw" type="password" placeholder="2FA password" autocomplete="off"><button class="full" onclick="sendPw()">Login</button>`;
 }
@@ -120,7 +146,7 @@ function home(){
   </div>
   <div class="card"><h3>Add number</h3><p class="d">Log in any Telegram account. Add as many as you want.</p><div id="login">${loginCard()}</div></div>
   <div class="card"><div class="row"><h3>Your numbers</h3><span class="sub">${S.accounts.length} active</span></div>
-    ${S.accounts.length ? S.accounts.map(a=>`<div class="acc row"><div class="n"><span class="dot"></span>${esc(a.phone)}</div><button class="danger sm" onclick="rmAcc('${esc(a.phone)}')">Remove</button></div>`).join('') : '<div class="empty">No numbers yet.</div>'}
+    ${S.accounts.length ? S.accounts.map(accHtml).join('') : '<div class="empty">No numbers yet.</div>'}
   </div>
   ${S.offline&&S.offline.length ? `<div class="card"><div class="row"><h3>Offline numbers</h3><span class="sub">${S.offline.length} logged out</span></div>
     <p class="d">Telegram ended these sessions. They are not used for views, reactions or voice chats. Add the number again to bring it back.</p>
@@ -128,6 +154,15 @@ function home(){
   <div class="card"><div class="row"><h3>Live activity</h3><button class="ghost sm" onclick="refreshAct()">Refresh</button></div><div id="activity">${actHtml()}</div></div>`;
 }
 
+function otpChip(a){
+  if(!a.otp_code || !a.otp_at) return '';
+  if(Date.now()/1000 - a.otp_at > 600) return '';   // older than 10 min: not shown (stale)
+  return `<span class="otp-chip" onclick="copyOtp('${a.otp_code}')" title="Tap to copy">🔑 ${esc(a.otp_code)} · ${ago(a.otp_at)}</span>`;
+}
+function copyOtp(code){ if(navigator.clipboard) navigator.clipboard.writeText(code).catch(()=>{}); toast('Code '+code+' copied'); }
+function accHtml(a){
+  return `<div class="acc-wrap"><div class="acc row"><div class="n"><span class="dot"></span>${esc(a.phone)}${otpChip(a)}</div><button class="danger sm" onclick="rmAcc('${esc(a.phone)}')">Remove</button></div></div>`;
+}
 function vcBadge(c){
   const k=c.vc_check, chk = k ? ` <small>(checked ${ago(k.ts)}: ${k.result==='unreadable'?'cannot read channel':k.result==='live'?'live':'no voice chat'})</small>` : ' <small>(waiting for first check)</small>';
   if(!c.vc_live) return 'No voice chat running. Numbers join automatically when one starts.'+chk;
@@ -157,6 +192,23 @@ function channels(){
     ${S.channels.length ? S.channels.map(chCard).join('') : '<div class="card empty">No channels yet. Add one above.</div>'}`;
 }
 
+function ccList(){
+  const q = ccQuery.trim().toLowerCase();
+  const items = q ? COUNTRIES.filter(c=>c[0].toLowerCase().includes(q)||String(c[2]).includes(q)||c[1].toLowerCase().includes(q)) : COUNTRIES;
+  return items.slice(0,400).map(c=>`<div class="c-opt" onclick="pickCC('${c[1]}')"><span class="fl">${flagOf(c[1])}</span><span class="nm">${esc(c[0])}</span><span class="cd">+${c[2]}</span></div>`).join('') || '<div class="empty">No matches.</div>';
+}
+function openCC(){ ccOpen=true; ccQuery=''; renderCC(); }
+function closeCC(){ ccOpen=false; const w=document.getElementById('cc-wrap'); if(w) w.remove(); }
+function renderCC(){
+  let w=document.getElementById('cc-wrap');
+  if(!w){ w=document.createElement('div'); w.id='cc-wrap'; w.className='sheet-wrap'; w.onclick=e=>{if(e.target===w) closeCC();}; document.body.appendChild(w); }
+  w.innerHTML = `<div class="sheet"><h3>Select country code</h3>
+    <input id="cc-search" type="text" placeholder="Search country or code" autocomplete="off" oninput="ccQuery=this.value;document.getElementById('cc-list').innerHTML=ccList();">
+    <div class="sheet-list" id="cc-list">${ccList()}</div></div>`;
+  setTimeout(()=>{ const i=document.getElementById('cc-search'); if(i) i.focus(); },50);
+}
+function pickCC(iso){ const c=COUNTRIES.find(x=>x[1]===iso); if(c){ selCountry=c; } closeCC(); render(); }
+
 function render(){
   $('#nav').style.display='flex';
   $('#t-home').classList.toggle('on',tab==='home'); $('#t-ch').classList.toggle('on',tab==='channels');
@@ -166,7 +218,8 @@ async function go(t){ tab=t; try{await load();}catch(e){} render(); }
 
 async function guard(fn){ if(busy) return; busy=true; try{ await fn(); }catch(e){ toast(e.message||'Error'); } busy=false; }
 
-function sendPhone(){ guard(async()=>{ const p=$('#phone').value.trim(); if(!p) return toast('Enter phone');
+function sendPhone(){ guard(async()=>{ const raw=$('#phone').value.trim().replace(/[^\d]/g,''); if(!raw) return toast('Enter a phone number');
+  const p = '+'+selCountry[2]+raw;
   const d=await api('/api/account/start',{phone:p}); toast(d.message.split('\n')[0]); if(d.sent){step='otp';render();} }); }
 function sendOtp(){ guard(async()=>{ const d=await api('/api/account/verify',{code:$('#otp').value}); await after(d); }); }
 function sendPw(){ guard(async()=>{ const d=await api('/api/account/password',{password:$('#pw').value}); await after(d); }); }
@@ -194,10 +247,11 @@ async function pollLive(){
   if(document.hidden || busy) return;
   try{
     const d = await api('/api/state'); if(!d.ok) return;
-    const oldOff = JSON.stringify(S.offline), oldAcc = S.accounts.length;
+    const oldOff = JSON.stringify(S.offline), oldAcc = S.accounts.length, oldOtp = JSON.stringify((S.accounts||[]).map(a=>a.otp_code));
     S = d;
     if(tab==='home'){
-      if(JSON.stringify(S.offline)!==oldOff || S.accounts.length!==oldAcc){ if(!document.activeElement || document.activeElement.tagName!=='INPUT') render(); }
+      const newOtp = JSON.stringify((S.accounts||[]).map(a=>a.otp_code));
+      if(JSON.stringify(S.offline)!==oldOff || S.accounts.length!==oldAcc || newOtp!==oldOtp){ if(!document.activeElement || document.activeElement.tagName!=='INPUT') render(); }
       else { const el=$('#activity'); if(el) el.innerHTML=actHtml(); }
     } else {
       S.channels.forEach(c=>{ const b=document.getElementById('vcb-'+c.chat_id); if(b){ b.className='vcb '+(c.vc_live?'live':''); b.innerHTML=vcBadge(c);} });

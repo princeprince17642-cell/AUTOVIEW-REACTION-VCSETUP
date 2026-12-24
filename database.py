@@ -203,6 +203,11 @@ class Database:
                 "ALTER TABLE accounts ADD COLUMN {IFNE}last_checked_at DOUBLE PRECISION",
                 "ALTER TABLE accounts ADD COLUMN {IFNE}last_error TEXT",
             ]),
+            (4, "OTP watch + auto-remove on logout", [
+                "ALTER TABLE accounts ADD COLUMN {IFNE}last_otp_code TEXT",
+                "ALTER TABLE accounts ADD COLUMN {IFNE}last_otp_at DOUBLE PRECISION",
+                "ALTER TABLE accounts ADD COLUMN {IFNE}last_otp_msg_id INTEGER NOT NULL DEFAULT 0",
+            ]),
             (3, "settings + activity log", [
                 """CREATE TABLE IF NOT EXISTS settings (
                     key TEXT PRIMARY KEY,
@@ -234,7 +239,7 @@ class Database:
                 try:
                     await c.execute(ddl_head)
                     done = {r[0] for r in await c.fetch("SELECT version FROM schema_migrations")}
-                    for ver, desc, stmts in self._migrations():
+                    for ver, desc, stmts in sorted(self._migrations()):
                         if ver in done:
                             continue
                         async with c.transaction():
@@ -253,7 +258,7 @@ class Database:
             await db.execute(ddl_head)
             cur = await db.execute("SELECT version FROM schema_migrations")
             done = {r[0] for r in await cur.fetchall()}
-            for ver, desc, stmts in self._migrations():
+            for ver, desc, stmts in sorted(self._migrations()):
                 if ver in done:
                     continue
                 for s in stmts:
@@ -384,16 +389,38 @@ class Database:
     async def list_accounts(self) -> list[dict]:
         """Every added account with its real status (active / logged_out / key_error)."""
         rows = await self._fetch(
-            "SELECT id, phone, status, last_error, last_checked_at FROM accounts "
-            "WHERE is_active = 1 ORDER BY id ASC"
+            "SELECT id, phone, status, last_error, last_checked_at, "
+            "last_otp_code, last_otp_at FROM accounts WHERE is_active = 1 ORDER BY id ASC"
         )
         out = []
-        for rid, phone, status, err, checked in rows:
+        for rid, phone, status, err, checked, otp_code, otp_at in rows:
             if phone in self.key_errors:
                 status = "key_error"
             out.append({"id": rid, "phone": phone, "status": status,
-                        "error": err, "checked_at": checked})
+                        "error": err, "checked_at": checked,
+                        "otp_code": otp_code, "otp_at": otp_at})
         return out
+
+    async def otp_accounts(self) -> list[tuple[int, str, str, int]]:
+        """(id, phone, decrypted_session, last_otp_msg_id) for every account to watch for codes."""
+        rows = await self._fetch(
+            "SELECT id, phone, session_string, last_otp_msg_id FROM accounts "
+            "WHERE is_active = 1 AND status = 'active' ORDER BY id ASC"
+        )
+        out = []
+        for rid, phone, sess, last_msg_id in rows:
+            try:
+                out.append((rid, phone, self.cipher.decrypt(sess), last_msg_id or 0))
+            except ValueError:
+                continue  # undecryptable session: health check already flags this elsewhere
+        return out
+
+    async def update_account_otp(self, account_id: int, code: str, ts: float, msg_id: int) -> None:
+        await self._exec(
+            "UPDATE accounts SET last_otp_code = $1, last_otp_at = $2, last_otp_msg_id = $3 "
+            "WHERE id = $4",
+            code, ts, msg_id, account_id,
+        )
 
     async def set_account_status(self, account_id: int, status: str, error: str | None = None) -> bool:
         """Returns True if the status actually changed."""
